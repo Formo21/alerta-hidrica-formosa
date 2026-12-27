@@ -82,21 +82,19 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/static/styles.css" />
+  <link rel="stylesheet" href="/static/styles.css?v=3.2.1" />
 </head>
 <body>
   <!-- TOP LIVE TELEMETRY BAR -->
   <header class="topbar">
     <div class="brand">
-      <div class="brand-pulse" title="Telemetría en vivo"></div>
-      <div>
-        <h1 class="brand-title">ALERTA HÍDRICA FORMOSA <span class="ver-tag">v3.2</span></h1>
-        <div class="region-switcher" role="group" aria-label="Selector de región">
-          <button class="reg-btn active" data-region="formosa">📍 Capital + Sur</button>
-          <button class="reg-btn" data-region="clorinda">🔥 Clorinda</button>
-          <button class="reg-btn" data-region="herradura">🛶 Herradura</button>
-        </div>
-      </div>
+      <span class="brand-pulse" title="Telemetría en vivo"></span>
+      <h1 class="brand-title">ALERTA HÍDRICA FORMOSA <span class="ver-tag">v3.2</span></h1>
+    </div>
+    <div class="region-switcher" role="group" aria-label="Selector de región">
+      <button class="reg-btn active" data-region="formosa">📍 Capital + Sur</button>
+      <button class="reg-btn" data-region="clorinda">🔥 Clorinda</button>
+      <button class="reg-btn" data-region="herradura">🛶 Herradura</button>
     </div>
 
     <div class="kpi-strip">
@@ -441,6 +439,6 @@
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
-  <script src="/static/app.js"></script>
+  <script src="/static/app.js?v=3.2.1"></script>
 </body>
 </html>
