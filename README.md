@@ -48,9 +48,10 @@ Abrir en el navegador: `http://localhost:8000` (API Swagger en `http://localhost
 
 ## Despliegue en Render (1 Click Blueprint)
 
-1. Subí este directorio a un repositorio de GitHub (`git init && git add . && git commit -m "Initial release: Alerta Hidrica Formosa" && git push`).
-2. En [Render](https://render.com), seleccioná **New → Blueprint** y conectá el repositorio.
-3. Render leerá automáticamente `render.yaml` (`pip install -r requirements.txt` + `uvicorn app.main:app --host 0.0.0.0 --port $PORT`). Peso total del paquete de datos: `~1,2 MB`, consumo en ejecución `< 65 MB RAM`.
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/Formo21/alerta-hidrica-formosa)
+
+1. Hacé clic en el botón **Deploy to Render** de arriba (o en [Render](https://render.com) elegí **New → Blueprint** y conectá `Formo21/alerta-hidrica-formosa`).
+2. Render leerá automáticamente `render.yaml` (`pip install --no-cache-dir -r requirements.txt` + `uvicorn app.main:app --host 0.0.0.0 --port $PORT`). Peso total del paquete de datos: `~1,2 MB`, consumo en ejecución `< 65 MB RAM`.
 
 ## Aviso Importante
 
