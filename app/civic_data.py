@@ -213,6 +213,11 @@ QUICK_LOCATIONS = [
     {"id": "porteno_norte", "region": "clorinda", "nombre": "Porteño Norte (858 fam)", "lat": -25.2760, "lon": -57.7210, "zoom": 15, "tag": "critico"},
     {"id": "el_portenito", "region": "clorinda", "nombre": "El Porteñito / Barrera", "lat": -25.2700, "lon": -57.7050, "zoom": 15, "tag": "critico"},
     {"id": "barrio_aca", "region": "clorinda", "nombre": "B° ACA / 25 de Mayo", "lat": -25.2980, "lon": -57.7280, "zoom": 15, "tag": "critico"},
+    # Herradura & Banco Payaguá
+    {"id": "herradura_centro", "region": "herradura", "nombre": "Herradura (Pueblo / Albardón)", "lat": -26.4875, "lon": -58.3115, "zoom": 14, "tag": "urbano"},
+    {"id": "laguna_herradura", "region": "herradura", "nombre": "Laguna Herradura (Ribera)", "lat": -26.5050, "lon": -58.2900, "zoom": 14, "tag": "critico"},
+    {"id": "banco_payagua", "region": "herradura", "nombre": "Banco Payaguá (Crítico)", "lat": -26.6450, "lon": -58.3150, "zoom": 13, "tag": "critico"},
+    {"id": "tatane_rn11", "region": "herradura", "nombre": "Tatané / RN 11 (Zona Alta)", "lat": -26.4120, "lon": -58.3680, "zoom": 14, "tag": "alto"},
 ]
 
 VERIFIED_APIS_DIRECTORY = [

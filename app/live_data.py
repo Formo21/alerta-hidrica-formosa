@@ -119,7 +119,15 @@ class LiveTelemetryService:
 
     async def _fetch_pna(self, client: httpx.AsyncClient) -> Dict[str, Any]:
         try:
-            r = await client.get("https://contenidosweb.prefecturanaval.gob.ar/alturas/", timeout=14.0)
+            r = await client.get(
+                "https://contenidosweb.prefecturanaval.gob.ar/alturas/",
+                timeout=24.0,
+                headers={
+                    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+                    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+                    "Accept-Language": "es-AR,es;q=0.9,en;q=0.8",
+                },
+            )
             r.raise_for_status()
             rows = re.findall(r"<tr[^>]*>(.*?)</tr>", r.text, flags=re.S | re.I)
             ports = []
@@ -133,7 +141,7 @@ class LiveTelemetryService:
             if ports:
                 return {"live": True, "source": "Prefectura Naval Argentina (en vivo)", "ports": ports}
         except Exception as e:
-            return self._fallback_pna(f"Respaldo PNA ({self.fallback['snapshot_timestamp']}) · {e}")
+            return self._fallback_pna(f"Respaldo PNA + sincronización INA ({self.fallback['snapshot_timestamp']}) · {e}")
         return self._fallback_pna(f"Respaldo PNA ({self.fallback['snapshot_timestamp']})")
 
     async def _fetch_ina(self, client: httpx.AsyncClient) -> Dict[str, Any]:
@@ -155,16 +163,20 @@ class LiveTelemetryService:
                 return None
             return None
 
-        j_fsa, j_pil, j_fc = await asyncio.gather(
+        j_fsa, j_pil, j_ber, j_fc = await asyncio.gather(
             get_j(f"https://alerta.ina.gob.ar/pub/datos/datos&timeStart={t_start}&timeEnd={t_end}&siteCode=57&varId=2&format=json"),
             get_j(f"https://alerta.ina.gob.ar/pub/datos/datos&timeStart={t_start}&timeEnd={t_end}&siteCode=55&varId=2&format=json"),
+            get_j(f"https://alerta.ina.gob.ar/pub/datos/datos&timeStart={t_start}&timeEnd={t_end}&siteCode=58&varId=2&format=json"),
             get_j("https://alerta.ina.gob.ar/a5/sim/calibrados/312/corridas/last?estacion_id=57&includeProno=true"),
         )
+        obs_ber = None
         if j_fsa and j_fsa.get("data"):
             obs_fsa = j_fsa["data"]
             live_obs = True
         if j_pil and j_pil.get("data"):
             obs_pil = j_pil["data"]
+        if j_ber and j_ber.get("data"):
+            obs_ber = j_ber["data"]
         if j_fc and j_fc.get("series"):
             fc_raw = j_fc
             live_fc = True
@@ -173,6 +185,8 @@ class LiveTelemetryService:
             obs_fsa = self.fallback.get("ina_obs_formosa", [])
         if obs_pil is None:
             obs_pil = self.fallback.get("ina_obs_pilcomayo", [])
+        if obs_ber is None:
+            obs_ber = self.fallback.get("ina_obs_bermejo", [])
         if fc_raw is None:
             fc_raw = self.fallback.get("ina_forecast_cal312", {})
 
@@ -194,6 +208,10 @@ class LiveTelemetryService:
             "observed_pilcomayo": [
                 {"fecha": x["timestart"][:10], "altura_m": round(float(x["valor"]), 2)}
                 for x in obs_pil if x.get("valor") is not None
+            ],
+            "observed_bermejo": [
+                {"fecha": x["timestart"][:10], "altura_m": round(float(x["valor"]), 2)}
+                for x in obs_ber if x.get("valor") is not None
             ],
             "forecast_cal312": [{"fecha": d, **by_date[d]} for d in sorted(by_date.keys())],
         }
@@ -252,21 +270,39 @@ class LiveTelemetryService:
             "&daily=precipitation_sum,rain_sum,temperature_2m_max,temperature_2m_min,precipitation_probability_max,wind_speed_10m_max,weather_code"
             "&past_days=14&forecast_days=10&timezone=America/Argentina/Cordoba"
         )
+        url_h = (
+            "https://api.open-meteo.com/v1/forecast?"
+            "latitude=-26.1849&longitude=-58.1731"
+            "&hourly=precipitation,precipitation_probability,wind_gusts_10m,temperature_2m"
+            "&forecast_hours=48&timezone=America/Argentina/Cordoba"
+        )
         url_f = (
             "https://flood-api.open-meteo.com/v1/flood?"
             "latitude=-26.1849&longitude=-58.1731"
             "&daily=river_discharge,river_discharge_mean,river_discharge_max"
             "&past_days=14&forecast_days=21"
         )
+        hourly_48h = []
         try:
-            rw, rf = await asyncio.gather(
+            rw, rh, rf = await asyncio.gather(
                 client.get(url_w, timeout=14.0),
+                client.get(url_h, timeout=14.0),
                 client.get(url_f, timeout=14.0),
                 return_exceptions=True,
             )
             if isinstance(rw, httpx.Response) and rw.status_code == 200:
                 om_w = rw.json()
                 weather_live = True
+            if isinstance(rh, httpx.Response) and rh.status_code == 200:
+                hd = rh.json().get("hourly", {})
+                for t, pr, pb, wg, tp in zip(
+                    hd.get("time", []), hd.get("precipitation", []),
+                    hd.get("precipitation_probability", []), hd.get("wind_gusts_10m", []), hd.get("temperature_2m", []),
+                ):
+                    hourly_48h.append({
+                        "hora": t, "lluvia_mm": round(float(pr or 0.0), 1),
+                        "prob_pct": pb, "rafagas_kmh": round(float(wg or 0.0), 1), "temp_c": tp,
+                    })
             if isinstance(rf, httpx.Response) and rf.status_code == 200:
                 om_f = rf.json()
                 flood_live = True
@@ -277,7 +313,9 @@ class LiveTelemetryService:
             om_w = self.fallback.get("open_meteo_weather", [])
         if om_f is None:
             om_f = self.fallback.get("open_meteo_flood", {})
-        return self._format_weather_flood(om_w, om_f, weather_live, flood_live)
+        res = self._format_weather_flood(om_w, om_f, weather_live, flood_live)
+        res["hourly_48h_formosa"] = hourly_48h
+        return res
 
     async def _fetch_sentinel_latest(self, client: httpx.AsyncClient) -> Dict[str, Any]:
         try:
@@ -386,14 +424,23 @@ class LiveTelemetryService:
     def _build_payload_from_raw(self, pna: Dict, ina: Dict, wf: Dict, s1: Dict, is_seed: bool = False) -> Dict[str, Any]:
         pna_fsa = next((p for p in pna["ports"] if "FORMOSA" in p["puerto"].upper()), None)
         pna_pil = next((p for p in pna["ports"] if "PILCOMAYO" in p["puerto"].upper()), None)
-        live_fsa = (
-            pna_fsa["altura_m"] if (pna_fsa and pna_fsa["altura_m"] is not None)
-            else (ina["observed_formosa"][-1]["altura_m"] if ina["observed_formosa"] else 10.14)
-        )
-        live_pil = (
-            pna_pil["altura_m"] if (pna_pil and pna_pil["altura_m"] is not None)
-            else (ina["observed_pilcomayo"][-1]["altura_m"] if ina["observed_pilcomayo"] else 9.44)
-        )
+        # Prefer live PNA; if PNA timed out from remote datacenter, automatically take live INA observed!
+        ina_fsa_last = ina["observed_formosa"][-1]["altura_m"] if ina.get("observed_formosa") else 10.14
+        ina_pil_last = ina["observed_pilcomayo"][-1]["altura_m"] if ina.get("observed_pilcomayo") else 9.44
+        if pna.get("live") and pna_fsa and pna_fsa["altura_m"] is not None:
+            live_fsa = pna_fsa["altura_m"]
+        elif ina.get("live_obs"):
+            live_fsa = max(ina_fsa_last, pna_fsa["altura_m"] if (pna_fsa and pna_fsa["altura_m"]) else 0.0)
+        else:
+            live_fsa = pna_fsa["altura_m"] if (pna_fsa and pna_fsa["altura_m"]) else ina_fsa_last
+
+        if pna.get("live") and pna_pil and pna_pil["altura_m"] is not None:
+            live_pil = pna_pil["altura_m"]
+        elif ina.get("live_obs"):
+            live_pil = max(ina_pil_last, pna_pil["altura_m"] if (pna_pil and pna_pil["altura_m"]) else 0.0)
+        else:
+            live_pil = pna_pil["altura_m"] if (pna_pil and pna_pil["altura_m"]) else ina_pil_last
+
         pred = self._compute_weather_coupled_prediction(live_fsa, ina["forecast_cal312"], wf["locations"])
         return {
             "updated_at_art": datetime.now(ARG_TZ).strftime("%Y-%m-%d %H:%M:%S ART"),
@@ -403,10 +450,11 @@ class LiveTelemetryService:
             "cache_ttl_sec": self.ttl_seconds,
             "puerto_formosa_live_m": live_fsa,
             "puerto_pilcomayo_live_m": live_pil,
-            "live_levels_by_region": {"formosa": live_fsa, "clorinda": live_pil},
+            "live_levels_by_region": {"formosa": live_fsa, "clorinda": live_pil, "herradura": live_fsa},
             "forecast_peaks_by_region": {
                 "formosa": pred.get("pico_prediccion_clima_m", live_fsa),
                 "clorinda": round(live_pil + 0.15, 2),
+                "herradura": pred.get("pico_prediccion_clima_m", live_fsa),
             },
             "puerto_formosa_pna": pna_fsa,
             "puerto_pilcomayo_pna": pna_pil,

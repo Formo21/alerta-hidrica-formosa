@@ -298,5 +298,50 @@
     "sar_water_19dic_km2": 54.69,
     "sar_water_24dic_km2": 62.42,
     "sar_new_flood_km2": 12.1
+  },
+  "herradura": {
+    "region": "herradura",
+    "n_benchmarks": 3,
+    "cero_escala_ign_m": 45.8,
+    "datum_offset_m": 0.112,
+    "rmse_m": 0.139,
+    "mae_m": 0.09,
+    "mad_m": 0.027,
+    "max_abs_err_m": 0.239,
+    "sar_water_19dic_km2": 121.77,
+    "sar_water_24dic_km2": 192.03,
+    "sar_new_flood_km2": 78.4,
+    "benchmarks": [
+      {
+        "nomenclatura": "PF16N(268)",
+        "lat": -26.419,
+        "lon": -58.37058,
+        "cota_ign_oficial": 58.593,
+        "cota_escala_oficial": 12.79,
+        "modelo_calibrado_ign": 58.6,
+        "residual_m": 0.003,
+        "estado": "Sin Novedad"
+      },
+      {
+        "nomenclatura": "PF15N(268)",
+        "lat": -26.43661,
+        "lon": -58.39428,
+        "cota_ign_oficial": 57.915,
+        "cota_escala_oficial": 12.12,
+        "modelo_calibrado_ign": 57.89,
+        "residual_m": -0.027,
+        "estado": "Sin Novedad"
+      },
+      {
+        "nomenclatura": "PF14N(268)",
+        "lat": -26.45316,
+        "lon": -58.41713,
+        "cota_ign_oficial": 58.384,
+        "cota_escala_oficial": 12.58,
+        "modelo_calibrado_ign": 58.62,
+        "residual_m": 0.239,
+        "estado": "Inaccesible"
+      }
+    ]
   }
 }

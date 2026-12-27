@@ -1,16 +1,23 @@
-# Alerta Hídrica Formosa v2.0 — Plataforma Cívica y Científica en Tiempo Real
+# Alerta Hídrica Formosa v3.0 — Plataforma Cívica y Científica en Tiempo Real
 
 > **URL en producción (Render):** https://alertahidricaformosa.onrender.com  
 > **Autor:** Gabriel Oscar Casco `<omegavirtualmachine@gmail.com>`  
 > *Investigador Científico Independiente — Formosa, Argentina*
 
-Plataforma web multi-región en tiempo real para monitorear la crecida del **Río Paraguay** en:
-1. **Formosa Capital + Expansión Norte/Sur:** Mojón de Fierro, Namqom, Circuito Cinco, Capital, Nueva Formosa, Nueva Italia, **Pueblo de Dios (Lote Rural 221)**, **Lote Rural 222**, **Virgen del Carmen (Villa del Carmen I y II)**, **Riacho San Hilario** y **Santa Isabel / Pompeya**.
-2. **Clorinda + Puerto Pilcomayo:** Zona de récord histórico 1983 superado (`> 9,22 m`), anillo de defensa, Porteño Norte, El Porteñito, ACA y 25 de Mayo.
+Plataforma web multi-región en tiempo real para monitorear la crecida del **Río Paraguay** en los **3 grandes polos hídricos de Formosa**:
+1. **Formosa Capital + Expansión Norte/Sur:** Mojón de Fierro, Namqom, Circuito Cinco, Capital, Nueva Formosa, Nueva Italia, **Pueblo de Dios (Lote Rural 221)**, **Lote Rural 222**, **Virgen del Carmen (Villa del Carmen I y II)**, **Riacho San Hilario** y **Santa Isabel / Pompeya** (`19 PF IGN`: `RMSE 0,447 m / MAD 0,227 m`).
+2. **Clorinda + Puerto Pilcomayo:** Zona de récord histórico 1983 superado (`9,48 m` vs `9,22 m`), anillo de defensa, Porteño Norte, El Porteñito, ACA y 25 de Mayo (`8 PF IGN`: `RMSE 0,398 m / MAD 0,228 m`).
+3. **Herradura + Banco Payaguá + Tatané:** Laguna Herradura y cuenca sur del Río Paraguay (`+78,4 km²` inundados en 5 días según Sentinel-1C · `RMSE 0,139 m` vs PF IGN).
 
 ---
 
-## Novedades v2.0
+## Novedades v3.0
+
+- **📡 Radar Doppler de Lluvia en Vivo (Animado):** Integración en tiempo real con **RainViewer** sobre el mapa (últimas 2 h animadas con Play/Pausa) + **Pronóstico Horario de Tormentas y Ráfagas 48 hs**.
+- **🧭 Buscador de Zona Alta Segura + Ruta de Evacuación (`/api/nearest-safe`):** Calcula en `< 3 ms` el terreno alto seco más cercano (`≥ 12,20 m` / `≥ 10,79 m`), traza la línea de escape, ubica hospital y centro de acopio más cercanos y abre ruta en Google Maps.
+- **🖨️ Ficha Técnica Altimétrica Imprimible / PDF:** Generá un certificado técnico de cualquier lote o coordenada con cotas IGN, márgenes de crecida, Sentinel-1C y PF IGN de referencia.
+- **📢 Reportes Vecinales en Tiempo Real (`/api/reports`):** Tablero comunitario con validación geográfica provincial, sanitización HTML, límite anti-spam y expiración automática a 72 h.
+- **🌊 Respaldo Inteligente PNA + INA:** Si Prefectura demora desde servidores externos, los niveles vivos se sincronizan automáticamente con las lecturas reales de INA SIyAH (Pilcomayo, Formosa y Bermejo).
 
 - **Multi-Región Instantáneo (`Formosa` / `Clorinda`):** Selector superior que cambia DEM calibrado, radar Sentinel-1C 10 m, polígonos RENABAP, defensas, benchmarks IGN y KPIs en vivo.
 - **Simulador Hidráulico con Conectividad Real (`scipy.ndimage.label`):** Alterná entre **Conectado al Río (Defensa Intacta)** — mostrando en violeta bolsones bajos protegidos con riesgo pluvial/bombeo — y **Falla de Defensa / Cota Pura (Bathtub)**.

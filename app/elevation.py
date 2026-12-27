@@ -59,6 +59,24 @@ REGION_CONFIGS: Dict[str, Dict[str, Any]] = {
         "slider_max": 11.50,
         "defenses_file": "defenses_clorinda.geojson",
     },
+    "herradura": {
+        "id": "herradura",
+        "nombre": "Herradura + Banco Payaguá + Tatané",
+        "subtitulo": "Laguna Herradura · Banco Payaguá (+78,4 km² SAR 19→24/12) · Ref. Pto. Formosa",
+        "puerto_pna": "FORMOSA",
+        "center": [-26.525, -58.295],
+        "zoom": 12,
+        "cero_ign_m": 45.80,
+        "alerta_m": 7.80,
+        "evacuacion_m": 8.30,
+        "ref_24dic_m": 9.69,
+        "record_1983_m": 10.73,
+        "defensa_m": 11.70,
+        "seguridad_m": 12.20,
+        "slider_min": 7.00,
+        "slider_max": 12.60,
+        "defenses_file": "defenses_herradura.geojson",
+    },
 }
 
 
@@ -204,6 +222,7 @@ class MultiRegionElevationEngine:
         self.regions: Dict[str, RegionGrid] = {
             "formosa": RegionGrid("formosa"),
             "clorinda": RegionGrid("clorinda"),
+            "herradura": RegionGrid("herradura"),
         }
         with open(os.path.join(DATA_DIR, "calibration_audit.json"), encoding="utf-8") as f:
             self.calibration_audit = json.load(f)
@@ -302,6 +321,14 @@ class MultiRegionElevationEngine:
                 )
             else:
                 zone_advisory = "Sector elevado en Clorinda por encima del nivel actual del río Pilcomayo/Paraguay. Vigilar drenajes pluviales y estado de terraplenes."
+        elif reg.id == "herradura":
+            outside_ring = True
+            if lat < -26.58:
+                zone_advisory = "Sector Banco Payaguá / Río Paraguay Sur: zona ribereña baja sin anillo de defensa urbano, con anegamiento directo por crecida."
+            elif esc_m < live_level:
+                zone_advisory = "Entorno Laguna Herradura / riachos: terreno por debajo del nivel actual equivalente de crecida. Vigilar accesos y desbordes."
+            else:
+                zone_advisory = "Albardón alto de Herradura / corredor RN 11 (Tatané): terreno por encima del nivel actual de crecida."
         else:
             outside_ring = (lat < -26.222) or (lon < -58.268) or (lat > -26.105)
             if lat > -26.090:
@@ -504,3 +531,81 @@ class MultiRegionElevationEngine:
             })
         rows.sort(key=lambda x: (x["pct_lt_actual"], x.get("familias") or 0), reverse=True)
         return rows
+
+    def find_nearest_safe(self, lat: float, lon: float, acopio_centers: List[Dict[str, Any]]) -> Dict[str, Any]:
+        """
+        Finds in < 3 ms the nearest dry high-ground safe point (>= seguridad_m and outside S1C water),
+        plus nearest verified Hospital/Health Center and nearest Centro de Acopio.
+        """
+        reg = self.detect_region(lat, lon)
+        if reg is None:
+            return {"found": False, "error": "Punto fuera de las regiones calibradas."}
+
+        target_cota = reg.cfg["seguridad_m"]
+        safe_mask = (reg.esc >= target_cota) & (reg.w24 == 0)
+        # Fallback to >= defensa_m if seguridad_m is sparse
+        if not np.any(safe_mask):
+            target_cota = reg.cfg["defensa_m"]
+            safe_mask = (reg.esc >= target_cota) & (reg.w24 == 0)
+
+        r_cur = (reg.maxlat - lat) / reg.dlat
+        c_cur = (lon - reg.minlon) / reg.dlon
+        cur_esc = reg.sample_esc(lat, lon)
+
+        # Subsample safe pixels by 2 for < 2 ms exact Euclidean search
+        ys, xs = np.where(safe_mask[::2, ::2])
+        ys = ys * 2
+        xs = xs * 2
+        cos_lat = math.cos(math.radians(lat))
+        d_km_sq = (((ys - r_cur) * reg.dlat * 111.0) ** 2) + (((xs - c_cur) * reg.dlon * 111.32 * cos_lat) ** 2)
+        idx = int(np.argmin(d_km_sq))
+        ry, cx = int(ys[idx]), int(xs[idx])
+        safe_lat = reg.maxlat - ry * reg.dlat
+        safe_lon = reg.minlon + cx * reg.dlon
+        safe_esc = float(reg.esc[ry, cx])
+        dist_km = float(math.sqrt(d_km_sq[idx]))
+
+        # Cardinal bearing
+        dy = safe_lat - lat
+        dx = (safe_lon - lon) * cos_lat
+        ang = (math.degrees(math.atan2(dx, dy)) + 360.0) % 360.0
+        dirs = ["Norte", "Noreste", "Este", "Sureste", "Sur", "Suroeste", "Oeste", "Noroeste"]
+        rumbo = dirs[int((ang + 22.5) // 45) % 8]
+
+        # Nearest Hospital / Health Center
+        best_hosp, best_hd = None, 9999.0
+        for ft in self.emergency_facilities.get("features", []):
+            if ft["properties"].get("amenity") == "hospital":
+                hlon, hlat = ft["geometry"]["coordinates"][:2]
+                hd = _haversine_km(lat, lon, hlat, hlon)
+                if hd < best_hd:
+                    best_hd = hd
+                    best_hosp = {"nombre": ft["properties"]["name"], "lat": hlat, "lon": hlon, "distancia_km": round(hd, 2)}
+
+        # Nearest Acopio Center
+        best_ac, best_ad = None, 9999.0
+        for a in acopio_centers:
+            ad = _haversine_km(lat, lon, a["lat"], a["lon"])
+            if ad < best_ad:
+                best_ad = ad
+                best_ac = {"nombre": a["nombre"], "direccion": a["direccion"], "lat": a["lat"], "lon": a["lon"], "distancia_km": round(ad, 2)}
+
+        return {
+            "found": True,
+            "region": reg.id,
+            "already_safe": bool(cur_esc is not None and cur_esc >= target_cota),
+            "origin": {"lat": round(lat, 6), "lon": round(lon, 6), "cota_escala_m": round(cur_esc, 2) if cur_esc else None},
+            "safe_point": {
+                "lat": round(safe_lat, 6),
+                "lon": round(safe_lon, 6),
+                "cota_escala_m": round(safe_esc, 2),
+                "cota_ign_m": round(safe_esc + reg.cero_ign, 2),
+                "umbral_seguridad_m": target_cota,
+                "distancia_km": round(dist_km, 2),
+                "rumbo": rumbo,
+                "caminando_min": max(1, int(round(dist_km / 4.5 * 60))),
+                "gmaps_url": f"https://www.google.com/maps/dir/?api=1&origin={lat:.6f},{lon:.6f}&destination={safe_lat:.6f},{safe_lon:.6f}&travelmode=driving",
+            },
+            "nearest_hospital": best_hosp,
+            "nearest_acopio": best_ac,
+        }

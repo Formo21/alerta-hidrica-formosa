@@ -23,10 +23,11 @@
     <div class="brand">
       <div class="brand-pulse" title="Telemetría en vivo"></div>
       <div>
-        <div class="brand-title">ALERTA HÍDRICA FORMOSA <span class="ver-tag">v2.0</span></div>
+        <div class="brand-title">ALERTA HÍDRICA FORMOSA <span class="ver-tag">v3.0</span></div>
         <div class="region-switcher" role="group" aria-label="Selector de región">
-          <button class="reg-btn active" data-region="formosa">📍 Capital + Sur/Norte</button>
-          <button class="reg-btn" data-region="clorinda">🔥 Clorinda / Pilcomayo</button>
+          <button class="reg-btn active" data-region="formosa">📍 Capital + Sur</button>
+          <button class="reg-btn" data-region="clorinda">🔥 Clorinda</button>
+          <button class="reg-btn" data-region="herradura">🛶 Herradura</button>
         </div>
       </div>
     </div>
@@ -133,6 +134,8 @@
             <label><input type="checkbox" id="lyr-ign" checked /> Puntos Fijos IGN de Alta Precisión</label>
             <label><input type="checkbox" id="lyr-acopio" checked /> Centros de Acopio e Hidrómetro</label>
             <label><input type="checkbox" id="lyr-emerg" /> Hospitales, Centros de Salud, Bomberos y Policía</label>
+            <label><input type="checkbox" id="lyr-reports" checked /> Reportes Vecinales Activos (72 h)</label>
+            <label><input type="checkbox" id="lyr-radar" /> 📡 Radar Doppler de Lluvia en Vivo (Animado)</label>
           </div>
           <div class="opacity-row">
             <span>Opacidad capas raster:</span>
@@ -199,6 +202,12 @@
         </div>
 
         <div class="card">
+          <h3>⏱️ Tormentas Hora por Hora — Próximas 48 hs (Formosa)</h3>
+          <p class="hint">Precipitación horaria (mm/h) y ráfagas de viento (km/h) para anticipar horarios pico de tormenta.</p>
+          <div class="chart-wrap-sm"><canvas id="chart-hourly"></canvas></div>
+        </div>
+
+        <div class="card">
           <h3>🌧️ Lluvia Diaria: Formosa vs Asunción (Cuenca Alta)</h3>
           <div class="chart-wrap"><canvas id="chart-rain"></canvas></div>
         </div>
@@ -230,6 +239,26 @@
           <h3>✅ Qué Donar Prioritariamente</h3>
           <ul class="priority-list" id="priority-list"></ul>
           <p class="note-box" id="nota-ropa"></p>
+        </div>
+
+        <div class="card">
+          <h3>📢 Reportes Vecinales en Tiempo Real (Últ. 72 hs)</h3>
+          <p class="hint">Informá calles anegadas, caminos cortados (ej. Virgen del Carmen / Lote 222 / Clorinda), filtraciones o necesidades. Primero marcá el punto en el mapa o usá tu GPS.</p>
+          <div class="report-form">
+            <select id="rep-cat">
+              <option value="agua_calle">💧 Agua en calle / anegamiento</option>
+              <option value="corte_camino">🚧 Camino o puente cortado</option>
+              <option value="filtracion_defensa">🚨 Filtración o daño en defensa</option>
+              <option value="necesita_asistencia">🆘 Solicitud de asistencia / insumos</option>
+              <option value="acopio_activo">📦 Punto de acopio vecinal activo</option>
+            </select>
+            <input type="text" id="rep-barrio" placeholder="Barrio / Sector (ej. Villa del Carmen I)" maxlength="80" />
+            <textarea id="rep-desc" rows="2" placeholder="Descripción breve (altura de agua, calle, necesidad)..." maxlength="320"></textarea>
+            <input type="text" id="rep-contact" placeholder="Contacto opcional (WhatsApp / referencia)" maxlength="60" />
+            <button class="btn-primary" id="btn-submit-report">📤 Publicar Reporte en el Punto Actual</button>
+            <div class="hint" id="rep-status"></div>
+          </div>
+          <div id="reports-list" class="reports-list"></div>
         </div>
 
         <div class="card">
@@ -291,6 +320,12 @@
         <button class="bm-btn" data-bm="hybrid">🛰️+🏷️ Híbrido</button>
         <button class="bm-btn" data-bm="relief">⛰️ Relieve</button>
         <button class="bm-btn" data-bm="dark">🌑 Científico</button>
+        <button class="bm-btn bm-radar" id="btn-radar-toggle" title="Activar Radar Doppler de Lluvia en Vivo">📡 Radar Lluvia</button>
+      </div>
+
+      <div class="radar-bar" id="radar-bar" style="display:none;">
+        <button class="btn-mini" id="btn-radar-play">⏸️ Pausa</button>
+        <span id="radar-time">Radar Doppler en vivo...</span>
       </div>
 
       <div class="profile-banner" id="profile-banner" style="display:none;">

@@ -2,8 +2,8 @@
 
 let map, baseLayers, currentBase, labelsOverlay;
 let lyrAptitud = null, lyrS1C = null, lyrFloodSim = null;
-let lyrRenabap = null, lyrDefenses = null, lyrIGN = null, lyrAcopio = null, lyrEmergFacs = null;
-let queryMarker = null;
+let lyrRenabap = null, lyrDefenses = null, lyrIGN = null, lyrAcopio = null, lyrEmergFacs = null, lyrReports = null;
+let queryMarker = null, lastPointData = null, safeRouteGroup = null;
 let regionsMeta = null;
 let currentRegion = "formosa";
 let simMode = "connected"; // 'connected' | 'bathtub'
@@ -11,11 +11,14 @@ let liveState = null;
 let emergencyState = null;
 let barrioRankingRows = [];
 
+// Live RainViewer Doppler Radar animation state
+let radarEnabled = false, radarPlaying = true, radarTimer = null, radarFrames = [], radarIdx = 0, radarLayers = [];
+
 // Profile A -> B state
 let profileMode = false;
 let profilePts = [];
 let profileLayerGroup = null;
-let chartHydro = null, chartRain = null, chartGlofas = null, chartProfile = null;
+let chartHydro = null, chartRain = null, chartHourly = null, chartGlofas = null, chartProfile = null;
 
 function initMap() {
   map = L.map("map", { zoomControl: true, preferCanvas: true }).setView([-26.200, -58.215], 12);
@@ -40,6 +43,8 @@ function initMap() {
 
   currentBase = baseLayers.streets.addTo(map);
   profileLayerGroup = L.layerGroup().addTo(map);
+  safeRouteGroup = L.layerGroup().addTo(map);
+  lyrReports = L.layerGroup().addTo(map);
 
   map.on("click", async (e) => {
     const { lat, lng } = e.latlng;
@@ -50,9 +55,9 @@ function initMap() {
     await inspectCoordinate(lat, lng, false);
   });
 
-  document.querySelectorAll(".bm-btn").forEach((btn) => {
+  document.querySelectorAll(".bm-btn[data-bm]").forEach((btn) => {
     btn.addEventListener("click", () => {
-      document.querySelectorAll(".bm-btn").forEach((b) => b.classList.remove("active"));
+      document.querySelectorAll(".bm-btn[data-bm]").forEach((b) => b.classList.remove("active"));
       btn.classList.add("active");
       const mode = btn.dataset.bm;
       if (currentBase) map.removeLayer(currentBase);
@@ -81,6 +86,13 @@ function initMap() {
   bindToggle("lyr-ign", () => lyrIGN);
   bindToggle("lyr-acopio", () => lyrAcopio);
   bindToggle("lyr-emerg", () => lyrEmergFacs);
+  bindToggle("lyr-reports", () => lyrReports);
+  document.getElementById("lyr-radar").addEventListener("change", (ev) => toggleDopplerRadar(ev.target.checked));
+  document.getElementById("btn-radar-toggle").addEventListener("click", () => toggleDopplerRadar(!radarEnabled));
+  document.getElementById("btn-radar-play").addEventListener("click", () => {
+    radarPlaying = !radarPlaying;
+    document.getElementById("btn-radar-play").textContent = radarPlaying ? "⏸️ Pausa" : "▶️ Play";
+  });
 
   document.getElementById("opacity-slider").addEventListener("input", (ev) => {
     const op = parseFloat(ev.target.value);
@@ -215,8 +227,9 @@ async function switchRegion(regId, fly = true) {
 
 function renderLegend(meta, liveLvl) {
   const ref24 = Math.min(meta.ref_24dic_m, liveLvl);
+  const escLbl = meta.id === "clorinda" ? "esc. Pto. Pilcomayo" : (meta.id === "herradura" ? "ref. Pto. Formosa / Herradura" : "esc. Pto. Formosa");
   document.getElementById("map-legend").innerHTML = `
-    <div class="legend-title">Aptitud (${meta.id === "clorinda" ? "esc. Pto. Pilcomayo" : "esc. Pto. Formosa"})</div>
+    <div class="legend-title">Aptitud (${escLbl})</div>
     <div class="leg-row"><span class="sw" style="background:#4ea86d"></span> &gt; ${meta.seguridad_m.toFixed(2)} m · Mejores aptitudes</div>
     <div class="leg-row"><span class="sw" style="background:#b7df96"></span> ${meta.defensa_m.toFixed(2)}–${meta.seguridad_m.toFixed(2)} m · Sobre defensa</div>
     <div class="leg-row"><span class="sw" style="background:#f5e99f"></span> ${Math.max(meta.record_1983_m, liveLvl).toFixed(2)}–${meta.defensa_m.toFixed(2)} m · Apta si &lt; 1983</div>
@@ -234,7 +247,11 @@ function renderQuickChips(regId) {
   const chipBox = document.getElementById("quick-chips");
   const filtered = emergencyState.quick_locations.filter((x) => x.region === regId);
   document.getElementById("quick-title").textContent =
-    regId === "clorinda" ? "🧭 Accesos Rápidos (Clorinda / Pilcomayo)" : "🧭 Accesos Rápidos (Capital · Sur · Norte)";
+    regId === "clorinda"
+      ? "🧭 Accesos Rápidos (Clorinda / Pilcomayo)"
+      : regId === "herradura"
+      ? "🧭 Accesos Rápidos (Herradura · Banco Payaguá · Tatané)"
+      : "🧭 Accesos Rápidos (Capital · Sur · Norte)";
   chipBox.innerHTML = "";
   filtered.forEach((loc) => {
     const btn = document.createElement("button");
@@ -403,14 +420,19 @@ function renderRegionKPIs() {
   if (!liveState || !regionsMeta) return;
   const meta = regionsMeta[currentRegion];
   const isClo = currentRegion === "clorinda";
+  const isHer = currentRegion === "herradura";
   const lvl = liveState.live_levels_by_region[currentRegion];
   const pnaRow = isClo ? liveState.puerto_pilcomayo_pna : liveState.puerto_formosa_pna;
   const pred = liveState.prediction;
   const pump = pred.pumping_stress;
-  const wIdx = isClo ? Math.min(3, liveState.weather_flood.locations.length - 1) : 0;
+  const wIdx = isClo ? Math.min(3, liveState.weather_flood.locations.length - 1) : (isHer ? 1 : 0);
   const locW = liveState.weather_flood.locations[wIdx];
 
-  document.getElementById("kpi-river-lbl").textContent = isClo ? "PTO. PILCOMAYO / CLORINDA" : "PUERTO FORMOSA (PNA)";
+  document.getElementById("kpi-river-lbl").textContent = isClo
+    ? "PTO. PILCOMAYO / CLORINDA"
+    : isHer
+    ? "REF. PTO. FORMOSA (HERRADURA)"
+    : "PUERTO FORMOSA (PNA)";
   document.getElementById("kpi-river").textContent = `${lvl.toFixed(2).replace(".", ",")} m`;
   document.getElementById("kpi-river-state").textContent = pnaRow ? `${pnaRow.estado} · ${pnaRow.fecha_hora}` : "Lectura PNA";
 
@@ -482,10 +504,12 @@ function renderTablesAndCharts() {
   // Charts
   const obs = liveState.ina.observed_formosa.slice(-18);
   const obsPil = (liveState.ina.observed_pilcomayo || []).slice(-18);
+  const obsBer = (liveState.ina.observed_bermejo || []).slice(-18);
   const predSeries = liveState.prediction.series;
   const dateSet = Array.from(new Set([...obs.map((x) => x.fecha), ...predSeries.map((x) => x.fecha)])).sort();
   const obsMap = Object.fromEntries(obs.map((x) => [x.fecha, x.altura_m]));
   const pilMap = Object.fromEntries(obsPil.map((x) => [x.fecha, x.altura_m]));
+  const berMap = Object.fromEntries(obsBer.map((x) => [x.fecha, x.altura_m]));
   const inaMap = Object.fromEntries(predSeries.map((x) => [x.fecha, x.ina_main_m]));
   const cliMap = Object.fromEntries(predSeries.map((x) => [x.fecha, x.prediccion_clima_m]));
 
@@ -496,7 +520,8 @@ function renderTablesAndCharts() {
       labels: dateSet.map((d) => d.slice(5)),
       datasets: [
         { label: "Formosa Obs.", data: dateSet.map((d) => obsMap[d] ?? null), borderColor: "#0d47a1", borderWidth: 2.4, pointRadius: 2.5, tension: 0.2 },
-        { label: "Pilcomayo Obs.", data: dateSet.map((d) => pilMap[d] ?? null), borderColor: "#7c3aed", borderWidth: 1.8, pointRadius: 2, tension: 0.2 },
+        { label: "Pilcomayo (Aguas Arriba)", data: dateSet.map((d) => pilMap[d] ?? null), borderColor: "#7c3aed", borderWidth: 1.7, pointRadius: 1.8, tension: 0.2 },
+        { label: "Bermejo (Aguas Abajo)", data: dateSet.map((d) => berMap[d] ?? null), borderColor: "#0d9488", borderWidth: 1.5, pointRadius: 1.5, tension: 0.2 },
         { label: "INA Oficial (Fsa)", data: dateSet.map((d) => inaMap[d] ?? null), borderColor: "#f59e0b", borderDash: [5, 4], borderWidth: 2, pointRadius: 2 },
         { label: "Predicción Clima+INA", data: dateSet.map((d) => cliMap[d] ?? null), borderColor: "#dc2626", borderWidth: 2.5, pointRadius: 2.8 },
         { label: "Récord 1983 Fsa (10,73)", data: dateSet.map(() => 10.73), borderColor: "#7f1d1d", borderDash: [2, 2], borderWidth: 1.4, pointRadius: 0 },
@@ -504,10 +529,35 @@ function renderTablesAndCharts() {
     },
     options: {
       responsive: true, maintainAspectRatio: false,
-      plugins: { legend: { position: "bottom", labels: { boxWidth: 11, font: { size: 9.8 } } } },
+      plugins: { legend: { position: "bottom", labels: { boxWidth: 11, font: { size: 9.5 } } } },
       scales: { y: { min: 6.0, max: 11.4, title: { display: true, text: "metros", font: { size: 10 } } } },
     },
   });
+
+  // 48h Hourly Storm & Wind Gusts chart
+  const h48 = liveState.weather_flood.hourly_48h_formosa || [];
+  if (h48.length > 0 && document.getElementById("chart-hourly")) {
+    if (chartHourly) chartHourly.destroy();
+    chartHourly = new Chart(document.getElementById("chart-hourly"), {
+      type: "bar",
+      data: {
+        labels: h48.map((x) => x.hora.slice(8, 16).replace("T", " ")),
+        datasets: [
+          { type: "bar", label: "Lluvia (mm/h)", data: h48.map((x) => x.lluvia_mm), backgroundColor: "#0284c7", yAxisID: "y" },
+          { type: "line", label: "Ráfagas (km/h)", data: h48.map((x) => x.rafagas_kmh), borderColor: "#ea580c", borderWidth: 1.8, pointRadius: 0, yAxisID: "y1" },
+        ],
+      },
+      options: {
+        responsive: true, maintainAspectRatio: false,
+        plugins: { legend: { position: "bottom", labels: { boxWidth: 10, font: { size: 9.5 } } } },
+        scales: {
+          x: { ticks: { maxTicksLimit: 8, font: { size: 9 } } },
+          y: { beginAtZero: true, position: "left", title: { display: true, text: "mm/h", font: { size: 9 } } },
+          y1: { beginAtZero: true, position: "right", grid: { drawOnChartArea: false }, title: { display: true, text: "km/h", font: { size: 9 } } },
+        },
+      },
+    });
+  }
 
   const fsaD = fsaW?.daily.slice(-16) || [];
   const asuMap = Object.fromEntries((liveState.weather_flood.locations[2]?.daily || []).map((x) => [x.fecha, x.lluvia_mm]));
@@ -619,6 +669,9 @@ async function inspectCoordinate(lat, lon, pan = true) {
     `Ver mapa en vivo: ${shareUrl}`
   );
 
+  lastPointData = d;
+  safeRouteGroup.clearLayers();
+
   box.innerHTML = `
     <span class="diag-badge" style="background:${d.clasificacion.color}">${d.clasificacion.etiqueta}</span>
     <div class="hint" style="margin-bottom:4px;"><b>Coords:</b> <code>${d.lat}, ${d.lon}</code> · ±${d.incertidumbre_mad_m} m MAD vs IGN</div>
@@ -631,19 +684,183 @@ async function inspectCoordinate(lat, lon, pan = true) {
     <div class="hint">
       • <b>Margen vs Pico Clima+INA:</b> <b class="${mPeak >= 0 ? "margin-pos" : "margin-neg"}">${mPeak >= 0 ? "+" : ""}${mPeak.toFixed(2)} m</b><br/>
       • <b>Radar Sentinel-1C (24/12):</b> ${d.sentinel1_sar.agua_24dic_en_punto ? "🌊 <b>AGUA DETECTADA EN EL PUNTO</b>" : `Seco en punto (${d.sentinel1_sar.agua_24dic_entorno_150m_pct}% agua en 150 m)`}<br/>
-      • <b>PF IGN más cercano:</b> ${d.punto_fijo_ign_cercano.nomenclatura} (${d.punto_fijo_ign_cercano.cota_escala} m, a ${d.punto_fijo_ign_cercano.distancia_km} km)<br/>
+      • <b>PF IGN más cercano:</b> ${d.punto_fijo_ign_cercano ? `${d.punto_fijo_ign_cercano.nomenclatura} (${d.punto_fijo_ign_cercano.cota_escala} m, a ${d.punto_fijo_ign_cercano.distancia_km} km)` : "N/D"}<br/>
       ${barrioTxt ? `• ${barrioTxt}` : ""}
     </div>
     <div class="diag-adv ${advClass}">${d.aviso_hidraulico}</div>
     <div class="share-row">
-      <a class="btn-wa" href="https://wa.me/?text=${waMsg}" target="_blank" rel="noopener">📲 Compartir por WhatsApp</a>
-      <button class="btn-secondary" style="flex:0.7" onclick="copyText('${shareUrl}', this)">🔗 Copiar Link</button>
+      <button class="btn-primary" style="flex:1;font-size:11px;padding:6px 7px;" onclick="findNearestSafe(${d.lat}, ${d.lon})">🧭 Zona Alta Segura</button>
+      <button class="btn-secondary" style="flex:0.85;font-size:11px;padding:6px 7px;" onclick="printPointCertificate()">🖨️ Ficha PDF</button>
     </div>
+    <div class="share-row">
+      <a class="btn-wa" href="https://wa.me/?text=${waMsg}" target="_blank" rel="noopener">📲 WhatsApp</a>
+      <button class="btn-secondary" style="flex:0.8" onclick="copyText('${shareUrl}', this)">🔗 Copiar Link</button>
+    </div>
+    <div id="safe-result-box"></div>
   `;
 
   queryMarker
     .bindPopup(`<b>Cota: ${d.cota_escala_m.toFixed(2)} m</b> (${d.cota_ign_m.toFixed(2)} m IGN)<br/>Margen: <b>${mNow >= 0 ? "+" : ""}${mNow.toFixed(2)} m</b><br/>${d.clasificacion.etiqueta}`)
     .openPopup();
+}
+
+window.findNearestSafe = async (lat, lon) => {
+  const s = await fetch(`/api/nearest-safe?lat=${lat}&lon=${lon}`).then((r) => r.json());
+  const box = document.getElementById("safe-result-box");
+  if (!s.found) {
+    box.innerHTML = `<div class="diag-adv danger">${s.error}</div>`;
+    return;
+  }
+  const sp = s.safe_point;
+  safeRouteGroup.clearLayers();
+  L.polyline([[lat, lon], [sp.lat, sp.lon]], { color: "#15803d", weight: 4, dashArray: "8,6" }).addTo(safeRouteGroup);
+  L.circleMarker([sp.lat, sp.lon], { radius: 8, fillColor: "#22c55e", color: "#052e16", weight: 2, fillOpacity: 1 })
+    .bindPopup(`<b>✅ Zona Alta Segura Más Cercana</b><br/>Cota: <b>${sp.cota_escala_m} m</b> (${sp.cota_ign_m} m IGN)<br/>Distancia: ${sp.distancia_km} km (${sp.rumbo})`)
+    .addTo(safeRouteGroup)
+    .openPopup();
+  map.fitBounds([[lat, lon], [sp.lat, sp.lon]], { padding: [55, 55], maxZoom: 15 });
+
+  box.innerHTML = `
+    <div class="safe-box">
+      <b>${s.already_safe ? "✅ Tu punto ya está sobre cota segura" : "🧭 Zona Alta Segura Más Cercana"} (&ge; ${sp.umbral_seguridad_m} m):</b><br/>
+      • Destino: <code>${sp.lat}, ${sp.lon}</code> · Cota <b>${sp.cota_escala_m} m</b> (${sp.cota_ign_m} m IGN)<br/>
+      • Distancia: <b>${sp.distancia_km} km hacia el ${sp.rumbo}</b> (~${sp.caminando_min} min a pie)<br/>
+      ${s.nearest_hospital ? `• 🏥 Salud más cercano: <b>${s.nearest_hospital.nombre}</b> (${s.nearest_hospital.distancia_km} km)<br/>` : ""}
+      ${s.nearest_acopio ? `• 📦 Acopio más cercano: <b>${s.nearest_acopio.nombre}</b> (${s.nearest_acopio.distancia_km} km)<br/>` : ""}
+      <a class="btn-wa" style="display:block;margin-top:6px;background:#0284c7;" href="${sp.gmaps_url}" target="_blank" rel="noopener">🗺️ Abrir Ruta en Google Maps</a>
+    </div>
+  `;
+};
+
+window.printPointCertificate = () => {
+  if (!lastPointData || !lastPointData.in_bounds) return;
+  const d = lastPointData;
+  const w = window.open("", "_blank", "width=760,height=860");
+  w.document.write(`<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"/><title>Ficha Técnica Altimétrica — Alerta Hídrica Formosa</title>
+    <style>body{font-family:Segoe UI,Arial,sans-serif;padding:28px;color:#0f172a;max-width:700px;margin:auto;}
+    h1{font-size:19px;margin:0;color:#0b1324;border-bottom:3px solid #dc2626;padding-bottom:8px;}
+    table{width:100%;border-collapse:collapse;margin:14px 0;font-size:13px;}
+    th,td{border:1px solid #cbd5e1;padding:7px 9px;text-align:left;} th{background:#f1f5f9;}
+    .badge{display:inline-block;padding:5px 10px;border-radius:6px;color:#fff;font-weight:700;background:${d.clasificacion.color};margin:10px 0;}
+    .foot{font-size:11px;color:#475569;margin-top:18px;border-top:1px solid #cbd5e1;padding-top:10px;}</style></head><body>
+    <h1>FICHA TÉCNICA ALTIMÉTRICA Y DE RIESGO HÍDRICO — FORMOSA</h1>
+    <p><b>Fecha de emisión:</b> ${liveState?.updated_at_art || new Date().toLocaleString()} · <b>Región:</b> ${d.region_nombre}</p>
+    <div class="badge">${d.clasificacion.etiqueta}</div>
+    <table>
+      <tr><th>Coordenadas WGS84</th><td>${d.lat}, ${d.lon}</td></tr>
+      <tr><th>Cota calibrada (escala hidrométrica local)</th><td><b>${d.cota_escala_m.toFixed(2)} m</b> (±${d.incertidumbre_mad_m} m MAD vs PF IGN)</td></tr>
+      <tr><th>Cota absoluta ortométrica (IGN SRVN16)</th><td><b>${d.cota_ign_m.toFixed(2)} msnm</b></td></tr>
+      <tr><th>Entorno inmediato (radio 150 m)</th><td>Mín: ${d.entorno_150m.min_m} m · Mediana: ${d.entorno_150m.med_m} m · Máx: ${d.entorno_150m.max_m} m</td></tr>
+      <tr><th>Margen frente al nivel actual del río</th><td><b>${d.margenes_m.vs_actual_pna >= 0 ? "+" : ""}${d.margenes_m.vs_actual_pna.toFixed(2)} m</b></td></tr>
+      <tr><th>Margen frente al récord histórico 1983</th><td>${d.margenes_m.vs_record_1983 >= 0 ? "+" : ""}${d.margenes_m.vs_record_1983.toFixed(2)} m</td></tr>
+      <tr><th>Margen frente al pico pronosticado (INA + Clima)</th><td>${d.margenes_m.vs_pronostico_pico >= 0 ? "+" : ""}${d.margenes_m.vs_pronostico_pico.toFixed(2)} m</td></tr>
+      <tr><th>Detección Radar ESA Sentinel-1C (24/12/2026)</th><td>${d.sentinel1_sar.agua_24dic_en_punto ? "Agua superficial detectada en el punto" : `Seco en punto (${d.sentinel1_sar.agua_24dic_entorno_150m_pct}% agua en 150 m)`}</td></tr>
+      <tr><th>Punto Fijo IGN Alta Precisión de referencia</th><td>${d.punto_fijo_ign_cercano ? `${d.punto_fijo_ign_cercano.nomenclatura} (${d.punto_fijo_ign_cercano.cota_ign} m IGN, a ${d.punto_fijo_ign_cercano.distancia_km} km)` : "N/D"}</td></tr>
+      <tr><th>Aviso hidráulico</th><td>${d.aviso_hidraulico}</td></tr>
+    </table>
+    <div class="foot"><b>Metodología:</b> Copernicus DEM GLO-30 filtrado a terreno desnudo y calibrado con Puntos Fijos IGN de Alta Precisión + ESA Sentinel-1C RTC 10 m + telemetría oficial PNA/INA.<br/>
+    <b>Plataforma:</b> Alerta Hídrica Formosa v3.0 — Gabriel Oscar Casco (Investigador Independiente, Formosa, Argentina). Documento informativo orientativo; no reemplaza mensura profesional ni directivas de Defensa Civil (103).</div>
+    <script>window.onload=()=>window.print();</script></body></html>`);
+  w.document.close();
+};
+
+// Live RainViewer Doppler Precipitation Radar
+async function toggleDopplerRadar(enable) {
+  radarEnabled = enable;
+  document.getElementById("lyr-radar").checked = enable;
+  document.getElementById("btn-radar-toggle").classList.toggle("active", enable);
+  document.getElementById("radar-bar").style.display = enable ? "flex" : "none";
+
+  if (!enable) {
+    if (radarTimer) clearInterval(radarTimer);
+    radarLayers.forEach((l) => { if (map.hasLayer(l)) map.removeLayer(l); });
+    radarLayers = [];
+    return;
+  }
+
+  document.getElementById("radar-time").textContent = "Cargando radar Doppler...";
+  const rv = await fetch("/api/rainviewer").then((r) => r.json());
+  if (!rv.frames || rv.frames.length === 0) {
+    document.getElementById("radar-time").textContent = "Sin cuadros de radar disponibles";
+    return;
+  }
+  radarFrames = rv.frames;
+  radarLayers = radarFrames.map((f) =>
+    L.tileLayer(`${rv.host}${f.path}/256/{z}/{x}/{y}/2/1_1.png`, { opacity: 0.0, zIndex: 450, maxNativeZoom: 7, maxZoom: 18 })
+  );
+  radarLayers.forEach((l) => l.addTo(map));
+  radarIdx = radarFrames.length - 1;
+  showRadarFrame(radarIdx);
+  if (radarTimer) clearInterval(radarTimer);
+  radarTimer = setInterval(() => {
+    if (!radarPlaying || !radarEnabled) return;
+    radarIdx = (radarIdx + 1) % radarFrames.length;
+    showRadarFrame(radarIdx);
+  }, 950);
+}
+
+function showRadarFrame(idx) {
+  radarLayers.forEach((l, i) => l.setOpacity(i === idx ? 0.65 : 0.0));
+  const ts = new Date(radarFrames[idx].time * 1000);
+  const hhmm = ts.toLocaleTimeString("es-AR", { hour: "2-digit", minute: "2-digit", timeZone: "America/Argentina/Buenos_Aires" });
+  document.getElementById("radar-time").textContent = `📡 Radar Doppler ${hhmm} ART (${idx + 1}/${radarFrames.length})`;
+}
+
+// Citizen Field Reports
+async function loadCitizenReports() {
+  const data = await fetch("/api/reports").then((r) => r.json());
+  lyrReports.clearLayers();
+  const list = data.reports || [];
+  const box = document.getElementById("reports-list");
+  if (list.length === 0) {
+    box.innerHTML = `<div class="hint" style="padding:6px 0;">Aún no hay reportes vecinales en las últimas 72 hs. Marcá un punto en el mapa y publicá si ves calles anegadas o necesidades.</div>`;
+    return;
+  }
+  box.innerHTML = list
+    .map(
+      (r) => `
+      <div class="rep-item clickable-row" onclick="map.flyTo([${r.lat},${r.lon}],15)">
+        <b>${r.categoria_label}</b> — <b>${r.barrio}</b> <span style="color:#64748b">(${r.created_art})</span><br/>
+        ${r.descripcion}${r.contacto ? `<br/><i>Contacto: ${r.contacto}</i>` : ""}
+        <div style="font-size:10px;color:#92400e;">⚠️ Reporte vecinal no verificado oficialmente</div>
+      </div>`
+    )
+    .join("");
+  list.forEach((r) => {
+    L.marker([r.lat, r.lon], {
+      icon: L.divIcon({
+        className: "rep-pin",
+        html: `<div style="background:#f59e0b;color:#000;border:2px solid #fff;border-radius:50%;width:22px;height:22px;display:flex;align-items:center;justify-content:center;font-size:12px;box-shadow:0 2px 6px rgba(0,0,0,0.4);">📢</div>`,
+        iconSize: [22, 22], iconAnchor: [11, 11],
+      }),
+    }).bindPopup(`<b>${r.categoria_label}</b><br/><b>${r.barrio}</b> (${r.created_art})<br/>${r.descripcion}<br/><small>⚠️ Reporte ciudadano no oficial</small>`).addTo(lyrReports);
+  });
+}
+
+async function submitCitizenReport() {
+  const statusEl = document.getElementById("rep-status");
+  const pt = lastPointData?.in_bounds ? lastPointData : { lat: map.getCenter().lat, lon: map.getCenter().lng };
+  const payload = {
+    lat: pt.lat, lon: pt.lon,
+    categoria: document.getElementById("rep-cat").value,
+    barrio: document.getElementById("rep-barrio").value,
+    descripcion: document.getElementById("rep-desc").value,
+    contacto: document.getElementById("rep-contact").value,
+  };
+  statusEl.textContent = "Enviando reporte...";
+  const r = await fetch("/api/reports", {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),
+  });
+  const j = await r.json();
+  if (!r.ok) {
+    statusEl.textContent = `❌ ${j.detail || "Revisá los campos."}`;
+    return;
+  }
+  statusEl.textContent = "✅ Reporte publicado en el mapa.";
+  document.getElementById("rep-barrio").value = "";
+  document.getElementById("rep-desc").value = "";
+  document.getElementById("rep-contact").value = "";
+  await loadCitizenReports();
 }
 
 async function handleSearch() {
@@ -783,6 +1000,8 @@ function wireUI() {
     runProfile(a[0], a[1], b[0], b[1]);
   });
 
+  document.getElementById("btn-submit-report").addEventListener("click", submitCitizenReport);
+
   const simSlider = document.getElementById("sim-slider");
   simSlider.addEventListener("input", (e) => updateFloodSimulator(e.target.value));
   document.getElementById("chk-sim-layer").addEventListener("change", (e) => {
@@ -799,7 +1018,7 @@ window.addEventListener("DOMContentLoaded", async () => {
   initMap();
   wireUI();
   regionsMeta = await fetch("/api/regions").then((r) => r.json());
-  await Promise.all([loadEmergencyAndFacilities(), loadLiveTelemetry(false)]);
+  await Promise.all([loadEmergencyAndFacilities(), loadLiveTelemetry(false), loadCitizenReports()]);
 
   // Deep-link support: ?lat=...&lon=...&region=...
   const params = new URLSearchParams(window.location.search);
@@ -807,7 +1026,7 @@ window.addEventListener("DOMContentLoaded", async () => {
   const pLon = parseFloat(params.get("lon"));
   const pReg = params.get("region");
 
-  const startReg = pReg === "clorinda" ? "clorinda" : "formosa";
+  const startReg = (pReg && regionsMeta[pReg]) ? pReg : "formosa";
   await switchRegion(startReg, false);
 
   if (Number.isFinite(pLat) && Number.isFinite(pLon)) {
