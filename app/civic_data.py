@@ -195,16 +195,24 @@ SAFETY_PROTOCOLS = [
 ]
 
 QUICK_LOCATIONS = [
-    {"id": "puerto_formosa", "nombre": "Puerto Formosa (Hidrómetro)", "lat": -26.1832, "lon": -58.1620, "zoom": 14, "tag": "hidrometro"},
-    {"id": "virgen_carmen", "nombre": "Virgen del Carmen (Centro)", "lat": -26.2525, "lon": -58.2550, "zoom": 14, "tag": "expansion"},
-    {"id": "villa_carmen_1", "nombre": "Villa del Carmen I (Riacho S.H.)", "lat": -26.2665, "lon": -58.2595, "zoom": 15, "tag": "critico"},
-    {"id": "lote_222", "nombre": "Lote Rural 222", "lat": -26.2225, "lon": -58.2864, "zoom": 15, "tag": "expansion"},
-    {"id": "pueblo_dios", "nombre": "Pueblo de Dios (Lote 221 · EPEP 5)", "lat": -26.2197, "lon": -58.2823, "zoom": 15, "tag": "expansion"},
-    {"id": "san_jorge", "nombre": "B° San Jorge / La Palomita", "lat": -26.2139, "lon": -58.2070, "zoom": 15, "tag": "critico"},
-    {"id": "san_jose_obrero", "nombre": "San José Obrero / Lote 15 bis", "lat": -26.2010, "lon": -58.1640, "zoom": 15, "tag": "critico"},
-    {"id": "nueva_formosa", "nombre": "Nueva Formosa / Nueva Italia", "lat": -26.2075, "lon": -58.2490, "zoom": 14, "tag": "urbano"},
-    {"id": "namqom", "nombre": "B° Namqom (Zona Alta)", "lat": -26.1196, "lon": -58.2280, "zoom": 14, "tag": "alto"},
-    {"id": "centro", "nombre": "Centro / Plaza San Martín", "lat": -26.1849, "lon": -58.1731, "zoom": 15, "tag": "urbano"},
+    # Formosa Capital & Expansión
+    {"id": "puerto_formosa", "region": "formosa", "nombre": "Puerto Formosa (Hidrómetro)", "lat": -26.1832, "lon": -58.1620, "zoom": 14, "tag": "hidrometro"},
+    {"id": "virgen_carmen", "region": "formosa", "nombre": "Virgen del Carmen (Centro)", "lat": -26.2525, "lon": -58.2550, "zoom": 14, "tag": "expansion"},
+    {"id": "villa_carmen_1", "region": "formosa", "nombre": "Villa del Carmen I (Riacho S.H.)", "lat": -26.2665, "lon": -58.2595, "zoom": 15, "tag": "critico"},
+    {"id": "lote_222", "region": "formosa", "nombre": "Lote Rural 222", "lat": -26.2225, "lon": -58.2864, "zoom": 15, "tag": "expansion"},
+    {"id": "pueblo_dios", "region": "formosa", "nombre": "Pueblo de Dios (Lote 221 · EPEP 5)", "lat": -26.2197, "lon": -58.2823, "zoom": 15, "tag": "expansion"},
+    {"id": "mojon_fierro", "region": "formosa", "nombre": "Mojón de Fierro (Norte)", "lat": -26.0550, "lon": -58.1100, "zoom": 13, "tag": "expansion"},
+    {"id": "san_jorge", "region": "formosa", "nombre": "B° San Jorge / La Palomita", "lat": -26.2139, "lon": -58.2070, "zoom": 15, "tag": "critico"},
+    {"id": "san_jose_obrero", "region": "formosa", "nombre": "San José Obrero / Lote 15 bis", "lat": -26.2010, "lon": -58.1640, "zoom": 15, "tag": "critico"},
+    {"id": "nueva_formosa", "region": "formosa", "nombre": "Nueva Formosa / Nueva Italia", "lat": -26.2075, "lon": -58.2490, "zoom": 14, "tag": "urbano"},
+    {"id": "namqom", "region": "formosa", "nombre": "B° Namqom (Zona Alta)", "lat": -26.1196, "lon": -58.2280, "zoom": 14, "tag": "alto"},
+    {"id": "centro", "region": "formosa", "nombre": "Centro / Plaza San Martín", "lat": -26.1849, "lon": -58.1731, "zoom": 15, "tag": "urbano"},
+    # Clorinda & Puerto Pilcomayo
+    {"id": "clorinda_centro", "region": "clorinda", "nombre": "Clorinda Centro (NODAL 214)", "lat": -25.2871, "lon": -57.7179, "zoom": 14, "tag": "urbano"},
+    {"id": "puerto_pilcomayo", "region": "clorinda", "nombre": "Puerto Pilcomayo (Récord 1983)", "lat": -25.3667, "lon": -57.6500, "zoom": 14, "tag": "critico"},
+    {"id": "porteno_norte", "region": "clorinda", "nombre": "Porteño Norte (858 fam)", "lat": -25.2760, "lon": -57.7210, "zoom": 15, "tag": "critico"},
+    {"id": "el_portenito", "region": "clorinda", "nombre": "El Porteñito / Barrera", "lat": -25.2700, "lon": -57.7050, "zoom": 15, "tag": "critico"},
+    {"id": "barrio_aca", "region": "clorinda", "nombre": "B° ACA / 25 de Mayo", "lat": -25.2980, "lon": -57.7280, "zoom": 15, "tag": "critico"},
 ]
 
 VERIFIED_APIS_DIRECTORY = [

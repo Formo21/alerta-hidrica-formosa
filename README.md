@@ -1,11 +1,26 @@
-# Alerta Hídrica Formosa — Plataforma Cívica y Científica en Tiempo Real
+# Alerta Hídrica Formosa v2.0 — Plataforma Cívica y Científica en Tiempo Real
 
+> **URL en producción (Render):** https://alertahidricaformosa.onrender.com  
 > **Autor:** Gabriel Oscar Casco `<omegavirtualmachine@gmail.com>`  
 > *Investigador Científico Independiente — Formosa, Argentina*
 
-Plataforma web abierta y en tiempo real para monitorear la crecida del **Río Paraguay** en la **Ciudad de Formosa** y su expansión suroeste (**Virgen del Carmen / Villa del Carmen I y II, Lote Rural 222, Pueblo de Dios / Lote Rural 221, Riacho San Hilario, Santa Isabel y Pompeya**).
+Plataforma web multi-región en tiempo real para monitorear la crecida del **Río Paraguay** en:
+1. **Formosa Capital + Expansión Norte/Sur:** Mojón de Fierro, Namqom, Circuito Cinco, Capital, Nueva Formosa, Nueva Italia, **Pueblo de Dios (Lote Rural 221)**, **Lote Rural 222**, **Virgen del Carmen (Villa del Carmen I y II)**, **Riacho San Hilario** y **Santa Isabel / Pompeya**.
+2. **Clorinda + Puerto Pilcomayo:** Zona de récord histórico 1983 superado (`> 9,22 m`), anillo de defensa, Porteño Norte, El Porteñito, ACA y 25 de Mayo.
 
-Diseñada tanto para **vecinos y equipos de emergencia** (consulta de cotas por GPS/coordenadas, teléfonos oficiales 24 h, centros de acopio verificados y protocolos) como para **científicos, geógrafos y planificadores** (calibración geodésica IGN, agua radar Sentinel-1C 10 m, perfiles topográficos A→B, simulador de niveles, pronóstico acoplado al clima y API REST/OpenAPI).
+---
+
+## Novedades v2.0
+
+- **Multi-Región Instantáneo (`Formosa` / `Clorinda`):** Selector superior que cambia DEM calibrado, radar Sentinel-1C 10 m, polígonos RENABAP, defensas, benchmarks IGN y KPIs en vivo.
+- **Simulador Hidráulico con Conectividad Real (`scipy.ndimage.label`):** Alterná entre **Conectado al Río (Defensa Intacta)** — mostrando en violeta bolsones bajos protegidos con riesgo pluvial/bombeo — y **Falla de Defensa / Cota Pura (Bathtub)**.
+- **Aptitud Dinámica en Vivo:** La capa de zonificación ajusta automáticamente su umbral rojo según la lectura en vivo de Prefectura Naval cada 3 h.
+- **Arranque Instantáneo (`< 5 ms` Stale-While-Revalidate):** Respuesta inmediata al usuario mientras PNA, INA, Open-Meteo, GloFAS y Sentinel-1C se sincronizan en segundo plano.
+- **Compartir por WhatsApp y Enlaces Directos (`?lat=...&lon=...`):** Diagnóstico de vivienda listo para enviar por WhatsApp en 1 toque.
+- **Ranking Buscable de Barrios en Vivo + Auditoría Geodésica Integrada (`/api/audit`):**
+  - Formosa Capital/Sur/Norte (**19 PF IGN Alta Precisión**): `RMSE = 0,447 m`, `MAE = 0,303 m`, `MAD = 0,227 m`.
+  - Clorinda / Puerto Pilcomayo (**8 PF IGN Alta Precisión**): `RMSE = 0,398 m`, `MAE = 0,278 m`, `MAD = 0,228 m`.
+- **Capa de Infraestructura de Emergencia:** 35 hospitales, centros de salud, bomberos y comisarías verificadas + PWA instalable (`manifest.json` + favicon SVG) + soporte `HEAD /`.
 
 ---
 

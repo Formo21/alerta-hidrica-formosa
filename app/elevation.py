@@ -1,9 +1,12 @@
 """
-Fast (<1 ms) Bare-Earth Calibrated Elevation Engine for Formosa Capital & SW Expansion.
-Uses Copernicus DEM GLO-30 filtered to bare earth and geodetically anchored to
-14 IGN High-Precision Leveling Benchmarks (RMSE = 0.436 m, MAD = 0.301 m,
-Puerto Formosa gauge zero = 47.30 m IGN).
-Zero heavy GIS dependencies (only numpy + Pillow) for instant Render deployment.
+Multi-Region (<1 ms) Bare-Earth Calibrated Elevation & Hydro-Connected Flood Engine.
+Regions:
+  1. `formosa`  — Formosa Capital + Mojon de Fierro + Virgen del Carmen + Lote Rural 222 + Pueblo de Dios
+                  (19 IGN High-Precision BMs: RMSE = 0.447 m, MAD = 0.227 m, zero = 47.30 m IGN)
+  2. `clorinda` — Clorinda + Puerto Pilcomayo (1983 record broken: 9.44 m vs 9.22 m)
+                  (8 IGN High-Precision BMs: RMSE = 0.398 m, MAD = 0.228 m, zero = 52.36 m IGN)
+Includes real hydraulic connectivity (connected-component flood-fill from Sentinel-1C river seeds)
+vs bathtub breach mode, plus live dynamic barrio risk recalculation.
 """
 
 import io
@@ -11,12 +14,52 @@ import json
 import math
 import os
 from functools import lru_cache
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional
 
 import numpy as np
 from PIL import Image
+from scipy.ndimage import label as cc_label
 
 DATA_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data")
+
+REGION_CONFIGS: Dict[str, Dict[str, Any]] = {
+    "formosa": {
+        "id": "formosa",
+        "nombre": "Formosa Capital + Expansión Sur/Norte",
+        "subtitulo": "Mojón de Fierro · Capital · Virgen del Carmen · Lote 222 · Pueblo de Dios",
+        "puerto_pna": "FORMOSA",
+        "center": [-26.200, -58.215],
+        "zoom": 12,
+        "cero_ign_m": 47.30,
+        "alerta_m": 7.80,
+        "evacuacion_m": 8.30,
+        "ref_24dic_m": 9.69,
+        "record_1983_m": 10.73,
+        "defensa_m": 11.70,
+        "seguridad_m": 12.20,
+        "slider_min": 7.50,
+        "slider_max": 12.60,
+        "defenses_file": "defenses_and_waterways.geojson",
+    },
+    "clorinda": {
+        "id": "clorinda",
+        "nombre": "Clorinda + Puerto Pilcomayo",
+        "subtitulo": "Récord histórico 1983 (9,22 m) superado · Anillo de defensa Pilcomayo",
+        "puerto_pna": "PILCOMAYO",
+        "center": [-25.302, -57.715],
+        "zoom": 13,
+        "cero_ign_m": 52.36,
+        "alerta_m": 5.35,
+        "evacuacion_m": 6.00,
+        "ref_24dic_m": 9.22,
+        "record_1983_m": 9.22,
+        "defensa_m": 10.24,
+        "seguridad_m": 10.79,
+        "slider_min": 5.50,
+        "slider_max": 11.50,
+        "defenses_file": "defenses_clorinda.geojson",
+    },
+}
 
 
 def _haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
@@ -51,9 +94,24 @@ def _point_in_geom(lon: float, lat: float, geom: Dict[str, Any]) -> bool:
     return False
 
 
-class ElevationEngine:
-    def __init__(self) -> None:
-        npz = np.load(os.path.join(DATA_DIR, "formosa_dem_cal_esc.npz"))
+def _pct_below_from_quantiles(qs: List[float], level_m: float) -> float:
+    if not qs:
+        return 0.0
+    # 41 quantiles from 0% to 100% (step 2.5%)
+    arr = np.asarray(qs, dtype=np.float32)
+    pcts = np.linspace(0.0, 100.0, len(arr))
+    if level_m <= arr[0]:
+        return 0.0
+    if level_m >= arr[-1]:
+        return 100.0
+    return round(float(np.interp(level_m, arr, pcts)), 1)
+
+
+class RegionGrid:
+    def __init__(self, reg_id: str) -> None:
+        self.id = reg_id
+        self.cfg = REGION_CONFIGS[reg_id]
+        npz = np.load(os.path.join(DATA_DIR, f"{reg_id}_dem_cal_esc.npz"))
         self.esc: np.ndarray = npz["esc_f16"].astype(np.float32)
         self.w24: np.ndarray = npz["w24_u8"]
         self.w19: np.ndarray = npz["w19_u8"]
@@ -63,12 +121,16 @@ class ElevationEngine:
         self.h, self.w = self.esc.shape
         self.dlon = (self.maxlon - self.minlon) / self.w
         self.dlat = (self.maxlat - self.minlat) / self.h
+        self.px_km2 = (self.dlat * 111.0) * (self.dlon * 111.32 * math.cos(math.radians((self.minlat + self.maxlat) / 2.0)))
 
-        with open(os.path.join(DATA_DIR, "ign_benchmarks_formosa.geojson"), encoding="utf-8") as f:
+        # River / active floodplain seed mask (Sentinel-1C water OR ultra-low river channel)
+        self.river_seeds: np.ndarray = (self.w24 > 0) | (self.esc < (self.cfg["alerta_m"] - 1.5))
+
+        with open(os.path.join(DATA_DIR, f"ign_benchmarks_{reg_id}.geojson"), encoding="utf-8") as f:
             self.benchmarks = json.load(f)
-        with open(os.path.join(DATA_DIR, "renabap_formosa_enriched.geojson"), encoding="utf-8") as f:
+        with open(os.path.join(DATA_DIR, f"renabap_{reg_id}.geojson"), encoding="utf-8") as f:
             self.renabap = json.load(f)
-        with open(os.path.join(DATA_DIR, "defenses_and_waterways.geojson"), encoding="utf-8") as f:
+        with open(os.path.join(DATA_DIR, self.cfg["defenses_file"]), encoding="utf-8") as f:
             self.defenses_waterways = json.load(f)
 
     def in_bounds(self, lat: float, lon: float) -> bool:
@@ -92,10 +154,12 @@ class ElevationEngine:
         return float(v)
 
     def classify_aptitud(self, esc_m: float, live_level: float) -> Dict[str, Any]:
-        if esc_m < 9.69:
+        c = self.cfg
+        ref24 = min(c["ref_24dic_m"], live_level)
+        if esc_m < ref24:
             return {
                 "codigo": "EXTREMO",
-                "etiqueta": "Alto riesgo extremo (< 9,69 m — bajo nivel 24/12)",
+                "etiqueta": f"Alto riesgo extremo (< {ref24:.2f} m)",
                 "color": "#b02a37",
                 "nivel_riesgo": 5,
             }
@@ -106,105 +170,161 @@ class ElevationEngine:
                 "color": "#e05a47",
                 "nivel_riesgo": 4,
             }
-        if esc_m < 10.73:
+        if esc_m < c["record_1983_m"]:
             return {
                 "codigo": "BAJO_1983",
-                "etiqueta": "Bajo récord histórico 1983 (10,73 m) — Requiere defensa intacta",
+                "etiqueta": f"Bajo récord histórico 1983 ({c['record_1983_m']:.2f} m) — Requiere defensa intacta",
                 "color": "#f2a679",
                 "nivel_riesgo": 3,
             }
-        if esc_m < 11.70:
+        if esc_m < c["defensa_m"]:
             return {
                 "codigo": "APTA_SI_NO_1983",
-                "etiqueta": "Apta si el río no supera récord 1983 (10,73–11,70 m)",
+                "etiqueta": f"Entre récord 1983 y cota defensa ({c['record_1983_m']:.2f}–{c['defensa_m']:.2f} m)",
                 "color": "#d4a017",
                 "nivel_riesgo": 2,
             }
-        if esc_m < 12.20:
+        if esc_m < c["seguridad_m"]:
             return {
                 "codigo": "MEDIANAMENTE_APTA",
-                "etiqueta": "Medianamente apta (sobre defensa original 11,70 m)",
+                "etiqueta": f"Medianamente apta (sobre defensa {c['defensa_m']:.2f} m)",
                 "color": "#689f38",
                 "nivel_riesgo": 1,
             }
         return {
             "codigo": "MEJORES_APTITUDES",
-            "etiqueta": "Mejores aptitudes (> 12,20 m — sobre cota de seguridad)",
+            "etiqueta": f"Mejores aptitudes (> {c['seguridad_m']:.2f} m — sobre cota de seguridad)",
             "color": "#2e7d32",
             "nivel_riesgo": 0,
         }
 
-    def query_point(self, lat: float, lon: float, live_level: float = 10.14, forecast_peak: float = 10.75) -> Dict[str, Any]:
-        if not self.in_bounds(lat, lon):
+
+class MultiRegionElevationEngine:
+    def __init__(self) -> None:
+        self.regions: Dict[str, RegionGrid] = {
+            "formosa": RegionGrid("formosa"),
+            "clorinda": RegionGrid("clorinda"),
+        }
+        with open(os.path.join(DATA_DIR, "calibration_audit.json"), encoding="utf-8") as f:
+            self.calibration_audit = json.load(f)
+        with open(os.path.join(DATA_DIR, "emergency_facilities.geojson"), encoding="utf-8") as f:
+            self.emergency_facilities = json.load(f)
+
+    def get_region(self, reg_id: str) -> RegionGrid:
+        return self.regions.get(reg_id, self.regions["formosa"])
+
+    def detect_region(self, lat: float, lon: float) -> Optional[RegionGrid]:
+        for r in self.regions.values():
+            if r.in_bounds(lat, lon):
+                return r
+        return None
+
+    def get_regions_metadata(self) -> Dict[str, Any]:
+        out = {}
+        for rid, r in self.regions.items():
+            aud = self.calibration_audit.get(rid, {})
+            out[rid] = {
+                **r.cfg,
+                "bounds": [[r.minlat, r.minlon], [r.maxlat, r.maxlon]],
+                "shape": [r.h, r.w],
+                "n_barrios_renabap": len(r.renabap["features"]),
+                "n_benchmarks_ign": len(r.benchmarks["features"]),
+                "rmse_m": aud.get("rmse_m"),
+                "mad_m": aud.get("mad_m"),
+                "sar_water_24dic_km2": aud.get("sar_water_24dic_km2"),
+                "sar_new_flood_km2": aud.get("sar_new_flood_km2"),
+            }
+        return out
+
+    def query_point(self, lat: float, lon: float, live_levels: Dict[str, float], forecast_peaks: Dict[str, float], override_level: Optional[float] = None) -> Dict[str, Any]:
+        reg = self.detect_region(lat, lon)
+        if reg is None:
             return {
                 "in_bounds": False,
                 "lat": lat,
                 "lon": lon,
-                "error": f"Coordenada fuera del dominio calibrado (Lat {self.minlat:.3f} a {self.maxlat:.3f}, Lon {self.minlon:.3f} a {self.maxlon:.3f}).",
+                "error": "Coordenada fuera de los dominios calibrados (Formosa Capital/Sur/Norte y Clorinda/Pilcomayo).",
             }
 
-        esc_m = self.sample_esc(lat, lon)
-        ign_m = esc_m + self.cero_ign
+        live_level = override_level if override_level is not None else live_levels.get(reg.id, reg.cfg["ref_24dic_m"])
+        fc_peak = forecast_peaks.get(reg.id, live_level)
+        esc_m = reg.sample_esc(lat, lon)
+        ign_m = esc_m + reg.cero_ign
+        aud = self.calibration_audit.get(reg.id, {})
 
-        # Local 150m neighborhood stats (5x5 pixels ~ 135m)
-        r = int(round((self.maxlat - lat) / self.dlat))
-        c = int(round((lon - self.minlon) / self.dlon))
-        r0, r1 = max(0, r - 2), min(self.h, r + 3)
-        c0, c1 = max(0, c - 2), min(self.w, c + 3)
-        patch = self.esc[r0:r1, c0:c1]
-        sar24_here = bool(self.w24[min(self.h - 1, max(0, r)), min(self.w - 1, max(0, c))] > 0)
-        sar24_near_pct = float(np.mean(self.w24[r0:r1, c0:c1] > 0) * 100.0)
-        sar19_here = bool(self.w19[min(self.h - 1, max(0, r)), min(self.w - 1, max(0, c))] > 0)
+        r = int(round((reg.maxlat - lat) / reg.dlat))
+        c = int(round((lon - reg.minlon) / reg.dlon))
+        r0, r1 = max(0, r - 2), min(reg.h, r + 3)
+        c0, c1 = max(0, c - 2), min(reg.w, c + 3)
+        patch = reg.esc[r0:r1, c0:c1]
+        sar24_here = bool(reg.w24[min(reg.h - 1, max(0, r)), min(reg.w - 1, max(0, c))] > 0)
+        sar24_near_pct = float(np.mean(reg.w24[r0:r1, c0:c1] > 0) * 100.0)
+        sar19_here = bool(reg.w19[min(reg.h - 1, max(0, r)), min(reg.w - 1, max(0, c))] > 0)
 
         # Nearest IGN High-Precision Benchmark
         best_bm = None
         best_bm_d = 9999.0
-        for ft in self.benchmarks["features"]:
+        for ft in reg.benchmarks["features"]:
             blon, blat = ft["geometry"]["coordinates"][:2]
             d = _haversine_km(lat, lon, blat, blon)
             if d < best_bm_d:
                 best_bm_d = d
-                best_bm = {
-                    **ft["properties"],
-                    "lat": blat,
-                    "lon": blon,
-                    "distancia_km": round(d, 2),
-                }
+                best_bm = {**ft["properties"], "lat": blat, "lon": blon, "distancia_km": round(d, 2)}
 
-        # Check RENABAP polygon containment or nearest
+        # RENABAP containment or nearest
         inside_barrio = None
         nearest_barrio = None
         nearest_d = 9999.0
-        for ft in self.renabap["features"]:
+        for ft in reg.renabap["features"]:
             p = ft["properties"]
             if _point_in_geom(lon, lat, ft["geometry"]):
-                inside_barrio = p
+                pct_now = _pct_below_from_quantiles(p.get("elev_quantiles_41", []), live_level)
+                inside_barrio = {k: v for k, v in p.items() if k != "elev_quantiles_41"}
+                inside_barrio["pct_lt_actual"] = pct_now
                 break
             d = _haversine_km(lat, lon, p["lat"], p["lon"])
             if d < nearest_d:
                 nearest_d = d
-                nearest_barrio = {**p, "distancia_km": round(d, 2)}
+                nearest_barrio = {
+                    "nombre": p["nombre"],
+                    "familias": p.get("familias"),
+                    "cota_med": p.get("cota_med"),
+                    "distancia_km": round(d, 2),
+                }
 
-        # Check southern periurban / outside main urban defense ring advisory
-        outside_ring = (lat < -26.222) or (lon < -58.268)
-        zone_advisory = ""
-        if lat < -26.235 and lon < -58.220:
-            zone_advisory = "Sector sur / entorno Virgen del Carmen y Riacho San Hilario: FUERA del anillo de defensa urbano principal. Sujeto a remanso del Riacho San Hilario y lluvias locales."
-        elif lat < -26.212 and lon < -58.270:
-            zone_advisory = "Sector suroeste (Pueblo de Dios / Lote Rural 222): terraza alta (>12,20 m), pero vigilar anegamiento de accesos rurales hacia el Riacho San Hilario y RN 11."
-        elif esc_m < 10.73:
-            zone_advisory = "Zona urbana/periurbana con cota por debajo del récord 1983 (10,73 m): su seguridad depende de la integridad del anillo de defensa y del bombeo pluvial continuo."
+        # Hydraulic advisory tailored per region & sector
+        if reg.id == "clorinda":
+            outside_ring = (lat < -25.335) or (lon > -57.690)
+            if esc_m < live_level:
+                zone_advisory = (
+                    f"Clorinda / Pilcomayo: terreno {live_level - esc_m:.2f} m POR DEBAJO del nivel actual ({live_level:.2f} m, récord histórico superado). "
+                    "Dependencia crítica del anillo de defensa de Clorinda y estaciones de bombeo."
+                )
+            else:
+                zone_advisory = "Sector elevado en Clorinda por encima del nivel actual del río Pilcomayo/Paraguay. Vigilar drenajes pluviales y estado de terraplenes."
         else:
-            zone_advisory = "Terreno por encima del récord histórico de 1983 (10,73 m). En tormentas fuertes (>40 mm) vigilar escurrimiento pluvial local."
+            outside_ring = (lat < -26.222) or (lon < -58.268) or (lat > -26.105)
+            if lat > -26.090:
+                zone_advisory = "Sector Norte (Mojón de Fierro / Boca Riacho Pilagá): zona periurbana ribereña FUERA del anillo de defensa principal."
+            elif lat < -26.235 and lon < -58.220:
+                zone_advisory = "Sector Sur (Virgen del Carmen / Riacho San Hilario): FUERA del anillo de defensa urbano principal. Sujeto a remanso del Riacho San Hilario y lluvias locales."
+            elif lat < -26.212 and lon < -58.270:
+                zone_advisory = "Sector Suroeste (Pueblo de Dios / Lote Rural 222): terraza alta (>12,20 m), pero vigilar anegamiento de caminos vecinales hacia el Riacho San Hilario y RN 11."
+            elif esc_m < reg.cfg["record_1983_m"]:
+                zone_advisory = "Zona urbana/periurbana bajo el récord histórico de 1983 (10,73 m): su resguardo depende del anillo de defensa y bombeo pluvial continuo."
+            else:
+                zone_advisory = "Terreno por encima del récord histórico de 1983 (10,73 m). En tormentas fuertes vigilar escurrimiento pluvial local."
 
-        apt = self.classify_aptitud(esc_m, live_level)
+        apt = reg.classify_aptitud(esc_m, live_level)
         return {
             "in_bounds": True,
+            "region": reg.id,
+            "region_nombre": reg.cfg["nombre"],
             "lat": round(lat, 6),
             "lon": round(lon, 6),
             "cota_escala_m": round(esc_m, 2),
             "cota_ign_m": round(ign_m, 2),
-            "incertidumbre_mad_m": 0.30,
+            "incertidumbre_mad_m": aud.get("mad_m", 0.23),
             "entorno_150m": {
                 "min_m": round(float(np.min(patch)), 2),
                 "med_m": round(float(np.median(patch)), 2),
@@ -212,10 +332,10 @@ class ElevationEngine:
             },
             "margenes_m": {
                 "vs_actual_pna": round(esc_m - live_level, 2),
-                "vs_pronostico_pico": round(esc_m - forecast_peak, 2),
-                "vs_record_1983": round(esc_m - 10.73, 2),
-                "vs_defensa_1170": round(esc_m - 11.70, 2),
-                "vs_seguridad_1220": round(esc_m - 12.20, 2),
+                "vs_pronostico_pico": round(esc_m - fc_peak, 2),
+                "vs_record_1983": round(esc_m - reg.cfg["record_1983_m"], 2),
+                "vs_defensa": round(esc_m - reg.cfg["defensa_m"], 2),
+                "vs_seguridad": round(esc_m - reg.cfg["seguridad_m"], 2),
             },
             "clasificacion": apt,
             "sentinel1_sar": {
@@ -230,60 +350,157 @@ class ElevationEngine:
             "barrio_renabap_cercano": nearest_barrio if inside_barrio is None else None,
         }
 
-    def compute_profile(self, lat1: float, lon1: float, lat2: float, lon2: float, steps: int = 100) -> Dict[str, Any]:
+    def compute_profile(self, reg_id: str, lat1: float, lon1: float, lat2: float, lon2: float, steps: int = 100) -> Dict[str, Any]:
+        reg = self.detect_region(lat1, lon1) or self.get_region(reg_id)
         total_km = _haversine_km(lat1, lon1, lat2, lon2)
         pts = []
         for i in range(steps + 1):
             t = i / steps
             la = lat1 + t * (lat2 - lat1)
             lo = lon1 + t * (lon2 - lon1)
-            e = self.sample_esc(la, lo)
-            r = int(round((self.maxlat - la) / self.dlat))
-            c = int(round((lo - self.minlon) / self.dlon))
+            e = reg.sample_esc(la, lo)
+            r = int(round((reg.maxlat - la) / reg.dlat))
+            c = int(round((lo - reg.minlon) / reg.dlon))
             w = False
-            if 0 <= r < self.h and 0 <= c < self.w:
-                w = bool(self.w24[r, c] > 0)
+            if 0 <= r < reg.h and 0 <= c < reg.w:
+                w = bool(reg.w24[r, c] > 0)
             pts.append({
                 "dist_km": round(t * total_km, 3),
                 "lat": round(la, 5),
                 "lon": round(lo, 5),
                 "cota_escala_m": round(e, 2) if e is not None else None,
-                "cota_ign_m": round(e + self.cero_ign, 2) if e is not None else None,
+                "cota_ign_m": round(e + reg.cero_ign, 2) if e is not None else None,
                 "agua_s1c": w,
             })
-        return {"total_km": round(total_km, 2), "points": pts}
+        return {
+            "region": reg.id,
+            "record_1983_m": reg.cfg["record_1983_m"],
+            "seguridad_m": reg.cfg["seguridad_m"],
+            "total_km": round(total_km, 2),
+            "points": pts,
+        }
 
-    @lru_cache(maxsize=64)
-    def render_flood_level_png(self, level_quantized: float) -> bytes:
-        """
-        Renders a fast transparent RGBA PNG showing all terrain below `level_quantized`
-        colored by hydraulic depth (shallow yellow-orange -> deep crimson/indigo).
-        Cached by 0.05m increments for instant interactive slider performance!
-        """
-        depth = level_quantized - self.esc
-        rgba = np.zeros((self.h, self.w, 4), dtype=np.uint8)
-        m1 = (depth > 0.0) & (depth <= 0.5)
-        m2 = (depth > 0.5) & (depth <= 1.5)
-        m3 = (depth > 1.5) & (depth <= 3.0)
-        m4 = depth > 3.0
+    @lru_cache(maxsize=32)
+    def render_aptitud_png(self, reg_id: str, live_level_q: float) -> bytes:
+        """Dynamically renders 6-class GEOFOR-style terrain aptitude anchored to LIVE PNA height."""
+        reg = self.get_region(reg_id)
+        c = reg.cfg
+        ref24 = min(c["ref_24dic_m"], live_level_q)
+        rec83 = max(c["record_1983_m"], live_level_q)
+        esc = reg.esc
 
-        rgba[m1] = [255, 193, 7, 175]     # 0 - 0.5 m: yellow-amber
-        rgba[m2] = [255, 87, 34, 200]     # 0.5 - 1.5 m: deep orange-red
-        rgba[m3] = [198, 40, 40, 218]     # 1.5 - 3.0 m: crimson
-        rgba[m4] = [13, 71, 161, 228]     # > 3.0 m: deep water blue
+        rgba = np.zeros((reg.h, reg.w, 4), dtype=np.uint8)
+        # 6 classes from high to low
+        rgba[esc >= c["seguridad_m"]] = [78, 168, 109, 196]                                  # Dark green
+        rgba[(esc >= c["defensa_m"]) & (esc < c["seguridad_m"])] = [183, 223, 150, 196]      # Light green
+        rgba[(esc >= rec83) & (esc < c["defensa_m"])] = [245, 233, 159, 196]                 # Yellow
+        rgba[(esc >= live_level_q) & (esc < rec83)] = [242, 166, 121, 200]                   # Orange
+        rgba[(esc >= ref24) & (esc < live_level_q)] = [224, 90, 71, 212]                     # Bright red (exceeded recently!)
+        rgba[esc < ref24] = [176, 42, 55, 215]                                               # Deep crimson
+
+        img = Image.fromarray(rgba, mode="RGBA")
+        buf = io.BytesIO()
+        img.save(buf, format="PNG", compress_level=4)
+        return buf.getvalue()
+
+    def _compute_connected_mask(self, reg: RegionGrid, level_m: float):
+        below = reg.esc < level_m
+        # Connected components (8-connectivity via 3x3 structure)
+        lbl, n_comp = cc_label(below, structure=np.ones((3, 3), dtype=np.int8))
+        if n_comp == 0:
+            return below, np.zeros_like(below)
+        seed_labels = np.unique(lbl[reg.river_seeds & below])
+        seed_labels = seed_labels[seed_labels > 0]
+        if seed_labels.size == 0:
+            return np.zeros_like(below), below
+        connected = np.isin(lbl, seed_labels)
+        isolated = below & (~connected)
+        return connected, isolated
+
+    @lru_cache(maxsize=96)
+    def render_flood_level_png(self, reg_id: str, level_q: float, mode: str = "connected") -> bytes:
+        """
+        Renders dynamic flood simulation overlay:
+          - mode='connected': hydrologically connected to river/SAR seeds (yellow->orange->crimson->blue)
+            PLUS isolated low pockets behind levees/ridges in translucent violet (pluvial/pumping zone).
+          - mode='bathtub': pure elevation threshold (levee breach / worst-case scenario).
+        """
+        reg = self.get_region(reg_id)
+        depth = level_q - reg.esc
+        rgba = np.zeros((reg.h, reg.w, 4), dtype=np.uint8)
+
+        if mode == "connected":
+            flooded, isolated = self._compute_connected_mask(reg, level_q)
+            rgba[isolated] = [139, 92, 246, 155]  # Violet: protected/isolated low pocket (pumping/pluvial risk)
+        else:
+            flooded = depth > 0.0
+
+        m1 = flooded & (depth > 0.0) & (depth <= 0.5)
+        m2 = flooded & (depth > 0.5) & (depth <= 1.5)
+        m3 = flooded & (depth > 1.5) & (depth <= 3.0)
+        m4 = flooded & (depth > 3.0)
+
+        rgba[m1] = [255, 193, 7, 185]     # 0 - 0.5 m
+        rgba[m2] = [255, 87, 34, 208]     # 0.5 - 1.5 m
+        rgba[m3] = [198, 40, 40, 224]     # 1.5 - 3.0 m
+        rgba[m4] = [13, 71, 161, 232]     # > 3.0 m
 
         img = Image.fromarray(rgba, mode="RGBA")
         buf = io.BytesIO()
         img.save(buf, format="PNG", compress_level=3)
         return buf.getvalue()
 
-    def area_below_level_stats(self, level_m: float) -> Dict[str, Any]:
-        px_km2 = (self.dlat * 111.0) * (self.dlon * 111.32 * math.cos(math.radians(-26.19)))
-        below = self.esc < level_m
-        area_km2 = float(np.sum(below) * px_km2)
-        total_km2 = float(self.esc.size * px_km2)
+    def flood_stats(self, reg_id: str, level_m: float, mode: str = "connected") -> Dict[str, Any]:
+        reg = self.get_region(reg_id)
+        total_km2 = float(reg.esc.size * reg.px_km2)
+        if mode == "connected":
+            conn, iso = self._compute_connected_mask(reg, level_m)
+            conn_km2 = float(np.sum(conn) * reg.px_km2)
+            iso_km2 = float(np.sum(iso) * reg.px_km2)
+            return {
+                "region": reg_id,
+                "mode": "connected",
+                "level_m": round(level_m, 2),
+                "area_below_km2": round(conn_km2, 2),
+                "area_isolated_km2": round(iso_km2, 2),
+                "pct_domain": round(conn_km2 / total_km2 * 100.0, 1),
+                "pct_isolated": round(iso_km2 / total_km2 * 100.0, 1),
+            }
+        below_km2 = float(np.sum(reg.esc < level_m) * reg.px_km2)
         return {
+            "region": reg_id,
+            "mode": "bathtub",
             "level_m": round(level_m, 2),
-            "area_below_km2": round(area_km2, 2),
-            "pct_domain": round(area_km2 / total_km2 * 100.0, 1),
+            "area_below_km2": round(below_km2, 2),
+            "area_isolated_km2": 0.0,
+            "pct_domain": round(below_km2 / total_km2 * 100.0, 1),
+            "pct_isolated": 0.0,
         }
+
+    def get_live_barrio_ranking(self, reg_id: str, live_level: float) -> List[Dict[str, Any]]:
+        reg = self.get_region(reg_id)
+        rows = []
+        for ft in reg.renabap["features"]:
+            p = ft["properties"]
+            qs = p.get("elev_quantiles_41", [])
+            pct_now = _pct_below_from_quantiles(qs, live_level) if qs else p.get("pct_lt_live", 0.0)
+            pct_83 = _pct_below_from_quantiles(qs, reg.cfg["record_1983_m"]) if qs else p.get("pct_lt_1983", 0.0)
+            rows.append({
+                "id_renabap": p.get("id_renabap"),
+                "region": reg_id,
+                "nombre": p.get("nombre"),
+                "localidad": p.get("localidad"),
+                "familias": p.get("familias"),
+                "viviendas": p.get("viviendas"),
+                "cota_p10": p.get("cota_p10"),
+                "cota_med": p.get("cota_med"),
+                "cota_p90": p.get("cota_p90"),
+                "pct_lt_actual": pct_now,
+                "pct_lt_1983": pct_83,
+                "pct_ge_seg": p.get("pct_ge_seg"),
+                "sar_water_24_pct": p.get("sar_water_24_pct"),
+                "lat": p.get("lat"),
+                "lon": p.get("lon"),
+            })
+        rows.sort(key=lambda x: (x["pct_lt_actual"], x.get("familias") or 0), reverse=True)
+        return rows

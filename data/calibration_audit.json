@@ -1,0 +1,302 @@
+{
+  "formosa": {
+    "region": "formosa",
+    "n_benchmarks": 19,
+    "cero_escala_ign_m": 47.3,
+    "datum_offset_m": 0.158,
+    "rmse_m": 0.447,
+    "mae_m": 0.303,
+    "mad_m": 0.227,
+    "max_abs_err_m": 1.526,
+    "benchmarks": [
+      {
+        "nomenclatura": "PF3N(270)",
+        "lat": -26.11867,
+        "lon": -58.22369,
+        "cota_ign_oficial": 60.876,
+        "cota_escala_oficial": 13.58,
+        "modelo_calibrado_ign": 61.29,
+        "residual_m": 0.41,
+        "estado": "Sin Novedad"
+      },
+      {
+        "nomenclatura": "PF6N(270)",
+        "lat": -26.04478,
+        "lon": -58.19586,
+        "cota_ign_oficial": 61.229,
+        "cota_escala_oficial": 13.93,
+        "modelo_calibrado_ign": 61.32,
+        "residual_m": 0.086,
+        "estado": "Sin Novedad"
+      },
+      {
+        "nomenclatura": "PF6N(269)",
+        "lat": -26.07136,
+        "lon": -58.29409,
+        "cota_ign_oficial": 62.277,
+        "cota_escala_oficial": 14.98,
+        "modelo_calibrado_ign": 62.13,
+        "residual_m": -0.148,
+        "estado": "Sin Novedad"
+      },
+      {
+        "nomenclatura": "PF3N(269)",
+        "lat": -26.11976,
+        "lon": -58.22045,
+        "cota_ign_oficial": 60.708,
+        "cota_escala_oficial": 13.41,
+        "modelo_calibrado_ign": 60.39,
+        "residual_m": -0.316,
+        "estado": "Sin Novedad"
+      },
+      {
+        "nomenclatura": "PF4N(269)",
+        "lat": -26.10278,
+        "lon": -58.24503,
+        "cota_ign_oficial": 60.669,
+        "cota_escala_oficial": 13.37,
+        "modelo_calibrado_ign": 60.23,
+        "residual_m": -0.434,
+        "estado": "Sin Novedad"
+      },
+      {
+        "nomenclatura": "PF5N(269)",
+        "lat": -26.08572,
+        "lon": -58.26806,
+        "cota_ign_oficial": 61.698,
+        "cota_escala_oficial": 14.4,
+        "modelo_calibrado_ign": 61.64,
+        "residual_m": -0.057,
+        "estado": "Sin Novedad"
+      },
+      {
+        "nomenclatura": "PF4N(270)",
+        "lat": -26.09619,
+        "lon": -58.22375,
+        "cota_ign_oficial": 61.433,
+        "cota_escala_oficial": 14.13,
+        "modelo_calibrado_ign": 61.9,
+        "residual_m": 0.468,
+        "estado": "Destruido"
+      },
+      {
+        "nomenclatura": "PF5N(270)",
+        "lat": -26.07046,
+        "lon": -58.20844,
+        "cota_ign_oficial": 61.231,
+        "cota_escala_oficial": 13.93,
+        "modelo_calibrado_ign": 61.03,
+        "residual_m": -0.201,
+        "estado": "Sin Novedad"
+      },
+      {
+        "nomenclatura": "PF2N(269)",
+        "lat": -26.13509,
+        "lon": -58.19994,
+        "cota_ign_oficial": 60.082,
+        "cota_escala_oficial": 12.78,
+        "modelo_calibrado_ign": 59.77,
+        "residual_m": -0.311,
+        "estado": "Sin Novedad"
+      },
+      {
+        "nomenclatura": "PF21N(268)",
+        "lat": -26.30774,
+        "lon": -58.29733,
+        "cota_ign_oficial": 58.28,
+        "cota_escala_oficial": 10.98,
+        "modelo_calibrado_ign": 58.26,
+        "residual_m": -0.021,
+        "estado": "Inaccesible"
+      },
+      {
+        "nomenclatura": "NODAL 202",
+        "lat": -26.18505,
+        "lon": -58.17371,
+        "cota_ign_oficial": 60.484,
+        "cota_escala_oficial": 13.18,
+        "modelo_calibrado_ign": 62.01,
+        "residual_m": 1.526,
+        "estado": "Sin Novedad"
+      },
+      {
+        "nomenclatura": "PF1N(269)",
+        "lat": -26.15806,
+        "lon": -58.18422,
+        "cota_ign_oficial": 59.951,
+        "cota_escala_oficial": 12.65,
+        "modelo_calibrado_ign": 60.06,
+        "residual_m": 0.113,
+        "estado": "Sin Novedad"
+      },
+      {
+        "nomenclatura": "PF2N(270)",
+        "lat": -26.13611,
+        "lon": -58.20029,
+        "cota_ign_oficial": 59.824,
+        "cota_escala_oficial": 12.52,
+        "modelo_calibrado_ign": 59.6,
+        "residual_m": -0.227,
+        "estado": "Sin Novedad"
+      },
+      {
+        "nomenclatura": "PF23N(268)",
+        "lat": -26.26239,
+        "lon": -58.26328,
+        "cota_ign_oficial": 57.359,
+        "cota_escala_oficial": 10.06,
+        "modelo_calibrado_ign": 56.79,
+        "residual_m": -0.564,
+        "estado": "Sin Novedad"
+      },
+      {
+        "nomenclatura": "PF22N(268)",
+        "lat": -26.28333,
+        "lon": -58.28192,
+        "cota_ign_oficial": 59.382,
+        "cota_escala_oficial": 12.08,
+        "modelo_calibrado_ign": 59.3,
+        "residual_m": -0.085,
+        "estado": "Destruido"
+      },
+      {
+        "nomenclatura": "PF24N(268)",
+        "lat": -26.24027,
+        "lon": -58.24929,
+        "cota_ign_oficial": 59.137,
+        "cota_escala_oficial": 11.84,
+        "modelo_calibrado_ign": 59.15,
+        "residual_m": 0.013,
+        "estado": "Sin Novedad"
+      },
+      {
+        "nomenclatura": "PF25N(268)",
+        "lat": -26.21378,
+        "lon": -58.23094,
+        "cota_ign_oficial": 59.282,
+        "cota_escala_oficial": 11.98,
+        "modelo_calibrado_ign": 59.41,
+        "residual_m": 0.132,
+        "estado": "Destruido"
+      },
+      {
+        "nomenclatura": "PF1N(270)",
+        "lat": -26.15915,
+        "lon": -58.18485,
+        "cota_ign_oficial": 60.071,
+        "cota_escala_oficial": 12.77,
+        "modelo_calibrado_ign": 60.38,
+        "residual_m": 0.309,
+        "estado": "Sin Novedad"
+      },
+      {
+        "nomenclatura": "PF26N(268)",
+        "lat": -26.19569,
+        "lon": -58.20742,
+        "cota_ign_oficial": 59.073,
+        "cota_escala_oficial": 11.77,
+        "modelo_calibrado_ign": 59.41,
+        "residual_m": 0.341,
+        "estado": "Destruido"
+      }
+    ],
+    "sar_water_19dic_km2": 75.41,
+    "sar_water_24dic_km2": 96.58,
+    "sar_new_flood_km2": 24.48
+  },
+  "clorinda": {
+    "region": "clorinda",
+    "n_benchmarks": 8,
+    "cero_escala_ign_m": 52.36,
+    "datum_offset_m": 0.052,
+    "rmse_m": 0.398,
+    "mae_m": 0.278,
+    "mad_m": 0.228,
+    "max_abs_err_m": 0.952,
+    "benchmarks": [
+      {
+        "nomenclatura": "PF37N(270)",
+        "lat": -25.30628,
+        "lon": -57.72878,
+        "cota_ign_oficial": 61.058,
+        "cota_escala_oficial": 8.7,
+        "modelo_calibrado_ign": 60.72,
+        "residual_m": -0.335,
+        "estado": "Destruido"
+      },
+      {
+        "nomenclatura": "PF36N(270)",
+        "lat": -25.33203,
+        "lon": -57.73575,
+        "cota_ign_oficial": 62.586,
+        "cota_escala_oficial": 10.23,
+        "modelo_calibrado_ign": 62.87,
+        "residual_m": 0.287,
+        "estado": "Sin Novedad"
+      },
+      {
+        "nomenclatura": "PF1N(272)",
+        "lat": -25.29501,
+        "lon": -57.74218,
+        "cota_ign_oficial": 62.676,
+        "cota_escala_oficial": 10.32,
+        "modelo_calibrado_ign": 62.68,
+        "residual_m": 0.005,
+        "estado": "Destruido"
+      },
+      {
+        "nomenclatura": "PF2N(272)",
+        "lat": -25.29777,
+        "lon": -57.76944,
+        "cota_ign_oficial": 62.666,
+        "cota_escala_oficial": 10.31,
+        "modelo_calibrado_ign": 62.57,
+        "residual_m": -0.097,
+        "estado": "Sin Novedad"
+      },
+      {
+        "nomenclatura": "PF34N(270)",
+        "lat": -25.38309,
+        "lon": -57.76606,
+        "cota_ign_oficial": 62.195,
+        "cota_escala_oficial": 9.84,
+        "modelo_calibrado_ign": 61.83,
+        "residual_m": -0.361,
+        "estado": "Sin Novedad"
+      },
+      {
+        "nomenclatura": "NODAL 214",
+        "lat": -25.28706,
+        "lon": -57.71793,
+        "cota_ign_oficial": 62.132,
+        "cota_escala_oficial": 9.77,
+        "modelo_calibrado_ign": 62.3,
+        "residual_m": 0.169,
+        "estado": "Sin Novedad"
+      },
+      {
+        "nomenclatura": "PF3N(272)",
+        "lat": -25.29128,
+        "lon": -57.79674,
+        "cota_ign_oficial": 62.941,
+        "cota_escala_oficial": 10.58,
+        "modelo_calibrado_ign": 62.92,
+        "residual_m": -0.021,
+        "estado": "Sin Novedad"
+      },
+      {
+        "nomenclatura": "PF35N(270)",
+        "lat": -25.35849,
+        "lon": -57.75111,
+        "cota_ign_oficial": 62.109,
+        "cota_escala_oficial": 9.75,
+        "modelo_calibrado_ign": 63.06,
+        "residual_m": 0.952,
+        "estado": "Sin Novedad"
+      }
+    ],
+    "sar_water_19dic_km2": 54.69,
+    "sar_water_24dic_km2": 62.42,
+    "sar_new_flood_km2": 12.1
+  }
+}
