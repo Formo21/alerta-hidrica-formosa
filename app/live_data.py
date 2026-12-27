@@ -121,7 +121,7 @@ class LiveTelemetryService:
         try:
             r = await client.get(
                 "https://contenidosweb.prefecturanaval.gob.ar/alturas/",
-                timeout=24.0,
+                timeout=8.0,
                 headers={
                     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
                     "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
@@ -141,7 +141,7 @@ class LiveTelemetryService:
             if ports:
                 return {"live": True, "source": "Prefectura Naval Argentina (en vivo)", "ports": ports}
         except Exception as e:
-            return self._fallback_pna(f"Respaldo PNA + sincronización INA ({self.fallback['snapshot_timestamp']}) · {e}")
+            return self._fallback_pna(f"Sincronizado vía INA SIyAH (PNA remoto no disponible: {type(e).__name__})")
         return self._fallback_pna(f"Respaldo PNA ({self.fallback['snapshot_timestamp']})")
 
     async def _fetch_ina(self, client: httpx.AsyncClient) -> Dict[str, Any]:
@@ -263,18 +263,14 @@ class LiveTelemetryService:
         flood_live = False
         om_w = None
         om_f = None
+        # Combine current + daily + 48h hourly into ONE single Open-Meteo call to avoid shared-IP rate limiting on Render!
         url_w = (
             "https://api.open-meteo.com/v1/forecast?"
             "latitude=-26.1849,-26.2511,-25.2721,-25.2912&longitude=-58.1731,-58.2561,-57.6487,-57.7185"
             "&current=temperature_2m,relative_humidity_2m,apparent_temperature,precipitation,rain,weather_code,wind_speed_10m,wind_direction_10m,wind_gusts_10m,pressure_msl,cloud_cover"
+            "&hourly=precipitation,precipitation_probability,wind_gusts_10m,temperature_2m"
             "&daily=precipitation_sum,rain_sum,temperature_2m_max,temperature_2m_min,precipitation_probability_max,wind_speed_10m_max,weather_code"
             "&past_days=14&forecast_days=10&timezone=America/Argentina/Cordoba"
-        )
-        url_h = (
-            "https://api.open-meteo.com/v1/forecast?"
-            "latitude=-26.1849&longitude=-58.1731"
-            "&hourly=precipitation,precipitation_probability,wind_gusts_10m,temperature_2m"
-            "&forecast_hours=48&timezone=America/Argentina/Cordoba"
         )
         url_f = (
             "https://flood-api.open-meteo.com/v1/flood?"
@@ -284,25 +280,27 @@ class LiveTelemetryService:
         )
         hourly_48h = []
         try:
-            rw, rh, rf = await asyncio.gather(
-                client.get(url_w, timeout=14.0),
-                client.get(url_h, timeout=14.0),
-                client.get(url_f, timeout=14.0),
+            rw, rf = await asyncio.gather(
+                client.get(url_w, timeout=16.0),
+                client.get(url_f, timeout=16.0),
                 return_exceptions=True,
             )
             if isinstance(rw, httpx.Response) and rw.status_code == 200:
                 om_w = rw.json()
                 weather_live = True
-            if isinstance(rh, httpx.Response) and rh.status_code == 200:
-                hd = rh.json().get("hourly", {})
-                for t, pr, pb, wg, tp in zip(
-                    hd.get("time", []), hd.get("precipitation", []),
-                    hd.get("precipitation_probability", []), hd.get("wind_gusts_10m", []), hd.get("temperature_2m", []),
-                ):
-                    hourly_48h.append({
-                        "hora": t, "lluvia_mm": round(float(pr or 0.0), 1),
-                        "prob_pct": pb, "rafagas_kmh": round(float(wg or 0.0), 1), "temp_c": tp,
-                    })
+                # Extract next 48 hours from Formosa Capital (index 0)
+                if isinstance(om_w, list) and len(om_w) > 0 and "hourly" in om_w[0]:
+                    hd = om_w[0]["hourly"]
+                    now_iso = datetime.now(ARG_TZ).strftime("%Y-%m-%dT%H:00")
+                    for t, pr, pb, wg, tp in zip(
+                        hd.get("time", []), hd.get("precipitation", []),
+                        hd.get("precipitation_probability", []), hd.get("wind_gusts_10m", []), hd.get("temperature_2m", []),
+                    ):
+                        if t >= now_iso and len(hourly_48h) < 48:
+                            hourly_48h.append({
+                                "hora": t, "lluvia_mm": round(float(pr or 0.0), 1),
+                                "prob_pct": pb, "rafagas_kmh": round(float(wg or 0.0), 1), "temp_c": tp,
+                            })
             if isinstance(rf, httpx.Response) and rf.status_code == 200:
                 om_f = rf.json()
                 flood_live = True

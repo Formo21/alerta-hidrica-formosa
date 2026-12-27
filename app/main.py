@@ -7,6 +7,7 @@ Independent Scientific Researcher, Formosa, Argentina.
 from contextlib import asynccontextmanager
 import csv
 import io
+import json
 import os
 import time
 from typing import Optional
@@ -14,7 +15,7 @@ from typing import Optional
 import httpx
 from fastapi import FastAPI, HTTPException, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -82,7 +83,7 @@ async def health():
     return {
         "status": "ok",
         "service": "alerta-hidrica-formosa",
-        "version": "3.0.0",
+        "version": "3.1.0",
         "regions": list(elev_engine.regions.keys()),
     }
 
@@ -282,7 +283,7 @@ async def get_emergency_hub():
 async def scientific_audit():
     live = await live_service.get_all()
     return {
-        "version": "3.0.0",
+        "version": "3.1.0",
         "updated_at_art": live["updated_at_art"],
         "is_seed_cache": live["is_seed_cache"],
         "last_refresh_ms": live["last_refresh_ms"],
@@ -336,6 +337,118 @@ async def export_barrios_json(region: str = Query("formosa")):
     return JSONResponse(elev_engine.get_live_barrio_ranking(rid, lvl))
 
 
+SITE_URL = os.getenv("SITE_URL", "https://alertahidricaformosa.onrender.com").rstrip("/")
+GOOGLE_SITE_VERIFICATION = os.getenv("GOOGLE_SITE_VERIFICATION", "").strip()
+
+SEO_LANDINGS = {
+    "home": {
+        "path": "/",
+        "title": "Alerta Hídrica Formosa — Altura del Río Paraguay Hoy, Mapa de Inundaciones y Clima en Tiempo Real",
+        "description": "Consultá en tiempo real la altura del Río Paraguay en Puerto Formosa y Clorinda, el mapa calibrado IGN (±0,23 m) hasta Virgen del Carmen, Lote Rural 222, Pueblo de Dios y Herradura, radar Doppler de lluvia, zonas altas seguras y teléfonos de emergencia.",
+        "region": "formosa",
+        "lat": None, "lon": None, "tab": None,
+    },
+    "formosa": {
+        "path": "/zona/formosa",
+        "title": "Mapa de Inundaciones Ciudad de Formosa Hoy — Cotas Calibradas IGN y Altura Puerto Formosa",
+        "description": "Mapa interactivo actualizado de la Ciudad de Formosa (Mojón de Fierro, Namqom, Centro, Nueva Formosa, San Jorge, Lote 15 bis) con altura en vivo del Río Paraguay, agua satelital Sentinel-1C y anillo de defensa.",
+        "region": "formosa", "lat": -26.1849, "lon": -58.1731, "tab": None,
+    },
+    "virgen-del-carmen": {
+        "path": "/zona/virgen-del-carmen",
+        "title": "Virgen del Carmen y Riacho San Hilario (Formosa) — Mapa de Cotas y Riesgo Hídrico en Vivo",
+        "description": "Consultá la cota exacta de tu vivienda en Virgen del Carmen (Villa del Carmen I y II, Oratorio, Santa Isabel y Puente San Hilario) calibrada con PF23N IGN y radar Sentinel-1C.",
+        "region": "formosa", "lat": -26.2580, "lon": -58.2580, "tab": None,
+    },
+    "lote-rural-222": {
+        "path": "/zona/lote-rural-222",
+        "title": "Lote Rural 222 (Formosa) — Cota del Terreno, Accesos y Riesgo de Inundación en Vivo",
+        "description": "Evaluación altimétrica calibrada con Puntos Fijos IGN del Lote Rural 222 y entorno del Riacho San Hilario en Formosa Capital.",
+        "region": "formosa", "lat": -26.2225, "lon": -58.2864, "tab": None,
+    },
+    "pueblo-de-dios": {
+        "path": "/zona/pueblo-de-dios",
+        "title": "Pueblo de Dios / Lote Rural 221 (EPEP Nº 5, Formosa) — Mapa de Cotas y Clima en Tiempo Real",
+        "description": "Cota calibrada IGN, accesos rurales y alerta meteorológica en tiempo real para Pueblo de Dios (Colonia Villa Trinidad, Lote Rural 221) en Formosa.",
+        "region": "formosa", "lat": -26.2197, "lon": -58.2823, "tab": None,
+    },
+    "clorinda": {
+        "path": "/zona/clorinda",
+        "title": "Clorinda y Puerto Pilcomayo Hoy — Altura del Río Paraguay, Récord 1983 y Mapa de Defensas",
+        "description": "Seguimiento en vivo de la crecida histórica en Clorinda y Puerto Pilcomayo (récord 1983 superado), barrios RENABAP en riesgo, radar Sentinel-1C y Cruz Roja Clorinda.",
+        "region": "clorinda", "lat": -25.2950, "lon": -57.7180, "tab": None,
+    },
+    "herradura": {
+        "path": "/zona/herradura",
+        "title": "Herradura y Banco Payaguá (Formosa) — Mapa de Crecida del Río Paraguay y Laguna Herradura",
+        "description": "Mapa altimétrico calibrado IGN y radar Sentinel-1C 10 m de Herradura, Laguna Herradura, Banco Payaguá y Tatané (RN 11).",
+        "region": "herradura", "lat": -26.4950, "lon": -58.3050, "tab": None,
+    },
+    "emergencias": {
+        "path": "/emergencias",
+        "title": "Emergencias, Centros de Acopio y Donaciones por Inundaciones en Formosa (Teléfonos Oficiales)",
+        "description": "Teléfonos oficiales 24 hs en Formosa (911, SIPEC 107, Defensa Civil 103, Bomberos 100, Prefectura 106, REFSA, Aguas de Formosa) y puntos verificados de acopio (Cáritas, Plaza San Martín, Cruz Roja).",
+        "region": "formosa", "lat": None, "lon": None, "tab": "tab-ayuda",
+    },
+}
+
+_INDEX_TEMPLATE = None
+
+
+def _render_seo_page(key: str) -> HTMLResponse:
+    global _INDEX_TEMPLATE
+    if _INDEX_TEMPLATE is None:
+        with open(os.path.join(STATIC_DIR, "index.html"), encoding="utf-8") as f:
+            _INDEX_TEMPLATE = f.read()
+    meta = SEO_LANDINGS.get(key, SEO_LANDINGS["home"])
+    canonical = f"{SITE_URL}{meta['path']}"
+    gsv_tag = f'<meta name="google-site-verification" content="{GOOGLE_SITE_VERIFICATION}" />' if GOOGLE_SITE_VERIFICATION else ""
+    init_payload = json.dumps({
+        "region": meta["region"],
+        "lat": meta["lat"],
+        "lon": meta["lon"],
+        "tab": meta["tab"],
+    })
+    init_js = f"<script>window.__INITIAL_ROUTE__={init_payload};</script>"
+    html = (
+        _INDEX_TEMPLATE
+        .replace("__SEO_TITLE__", meta["title"])
+        .replace("__SEO_DESC__", meta["description"])
+        .replace("__SEO_CANONICAL__", canonical)
+        .replace("__SEO_SITE_URL__", SITE_URL)
+        .replace("__GOOGLE_SITE_VERIFICATION__", gsv_tag)
+        .replace("__INITIAL_ROUTE_SCRIPT__", init_js)
+    )
+    return HTMLResponse(content=html, headers={"Cache-Control": "public, max-age=120"})
+
+
+@app.get("/robots.txt", response_class=PlainTextResponse)
+async def robots_txt():
+    return (
+        "User-agent: *\n"
+        "Allow: /\n"
+        "Disallow: /api/overlay/\n"
+        f"Sitemap: {SITE_URL}/sitemap.xml\n"
+    )
+
+
+@app.get("/sitemap.xml")
+async def sitemap_xml():
+    urls = []
+    for key, m in SEO_LANDINGS.items():
+        prio = "1.0" if key == "home" else ("0.9" if key in ("virgen-del-carmen", "clorinda", "emergencias") else "0.85")
+        urls.append(
+            f"  <url><loc>{SITE_URL}{m['path']}</loc><changefreq>hourly</changefreq><priority>{prio}</priority></url>"
+        )
+    xml = (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
+        + "\n".join(urls)
+        + "\n</urlset>\n"
+    )
+    return Response(content=xml, media_type="application/xml")
+
+
 @app.get("/favicon.ico")
 async def favicon():
     return FileResponse(os.path.join(STATIC_DIR, "favicon.svg"), media_type="image/svg+xml")
@@ -346,4 +459,14 @@ app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 @app.api_route("/", methods=["GET", "HEAD"])
 async def index():
-    return FileResponse(os.path.join(STATIC_DIR, "index.html"))
+    return _render_seo_page("home")
+
+
+@app.api_route("/zona/{slug}", methods=["GET", "HEAD"])
+async def zona_landing(slug: str):
+    return _render_seo_page(slug if slug in SEO_LANDINGS else "home")
+
+
+@app.api_route("/emergencias", methods=["GET", "HEAD"])
+async def emergencias_landing():
+    return _render_seo_page("emergencias")

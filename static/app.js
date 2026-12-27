@@ -21,7 +21,9 @@ let profileLayerGroup = null;
 let chartHydro = null, chartRain = null, chartHourly = null, chartGlofas = null, chartProfile = null;
 
 function initMap() {
-  map = L.map("map", { zoomControl: true, preferCanvas: true }).setView([-26.200, -58.215], 12);
+  const isMobile = window.innerWidth <= 920;
+  map = L.map("map", { zoomControl: !isMobile, preferCanvas: true }).setView([-26.200, -58.215], 12);
+  if (isMobile) L.control.zoom({ position: "topleft" }).addTo(map);
 
   baseLayers = {
     streets: L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
@@ -384,21 +386,54 @@ async function loadEmergencyAndFacilities() {
     .join("");
 }
 
-window.flyToAcopio = (lat, lon, name) => {
-  if (lat > -25.6 && currentRegion !== "clorinda") switchRegion("clorinda", false);
-  else if (lat <= -25.6 && currentRegion !== "formosa") switchRegion("formosa", false);
+window.flyToAcopio = async (lat, lon, name) => {
+  const targetReg = lat > -25.6 ? "clorinda" : (lat < -26.35 ? "herradura" : "formosa");
+  if (currentRegion !== targetReg) await switchRegion(targetReg, false);
   map.flyTo([lat, lon], 15, { duration: 0.8 });
   L.popup().setLatLng([lat, lon]).setContent(`<b>📦 ${name}</b>`).openOn(map);
-  document.getElementById("sidebar").classList.remove("open");
+  closeMobileSheet();
 };
 
 window.copyText = (txt, el) => {
-  navigator.clipboard.writeText(txt).then(() => {
+  const done = () => {
     const old = el.textContent;
     el.textContent = "✅ ¡Copiado!";
     setTimeout(() => (el.textContent = old), 1500);
-  });
+  };
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(txt).then(done).catch(() => fallbackCopy(txt, done));
+  } else {
+    fallbackCopy(txt, done);
+  }
 };
+
+function fallbackCopy(txt, cb) {
+  const ta = document.createElement("textarea");
+  ta.value = txt;
+  ta.style.position = "fixed";
+  ta.style.opacity = "0";
+  document.body.appendChild(ta);
+  ta.select();
+  try { document.execCommand("copy"); } catch {}
+  document.body.removeChild(ta);
+  cb();
+}
+
+function openMobileSheet(tabId) {
+  const sb = document.getElementById("sidebar");
+  sb.classList.add("open");
+  if (tabId) {
+    const t = document.querySelector(`.tab[data-tab="${tabId}"]`);
+    if (t) t.click();
+  }
+  document.querySelectorAll(".mbn-btn").forEach((b) => b.classList.toggle("active", b.dataset.mob === tabId));
+}
+
+function closeMobileSheet() {
+  document.getElementById("sidebar").classList.remove("open");
+  document.querySelectorAll(".mbn-btn").forEach((b) => b.classList.toggle("active", b.dataset.mob === "map"));
+}
+window.openMobileDiagnostic = () => openMobileSheet("tab-consulta");
 
 async function loadLiveTelemetry(forceRefresh = false) {
   const btn = document.getElementById("btn-refresh");
@@ -636,9 +671,14 @@ async function inspectCoordinate(lat, lon, pan = true) {
   const simActive = document.getElementById("chk-sim-layer").checked;
   const simLvl = parseFloat(document.getElementById("sim-slider").value);
   const url = simActive ? `/api/point?lat=${lat}&lon=${lon}&level=${simLvl}` : `/api/point?lat=${lat}&lon=${lon}`;
-
-  const d = await fetch(url).then((r) => r.json());
   const box = document.getElementById("point-result");
+  let d;
+  try {
+    d = await fetch(url).then((r) => r.json());
+  } catch {
+    box.innerHTML = `<div class="diag-adv danger">⚠️ Error de conexión consultando la cota. Intentá nuevamente.</div>`;
+    return;
+  }
 
   if (!d.in_bounds) {
     box.innerHTML = `<div class="diag-adv danger">⚠️ ${d.error}</div>`;
@@ -700,7 +740,11 @@ async function inspectCoordinate(lat, lon, pan = true) {
   `;
 
   queryMarker
-    .bindPopup(`<b>Cota: ${d.cota_escala_m.toFixed(2)} m</b> (${d.cota_ign_m.toFixed(2)} m IGN)<br/>Margen: <b>${mNow >= 0 ? "+" : ""}${mNow.toFixed(2)} m</b><br/>${d.clasificacion.etiqueta}`)
+    .bindPopup(
+      `<b>Cota: ${d.cota_escala_m.toFixed(2)} m</b> (${d.cota_ign_m.toFixed(2)} m IGN)<br/>` +
+      `Margen: <b style="color:${mNow >= 0 ? "#15803d" : "#b91c1c"}">${mNow >= 0 ? "+" : ""}${mNow.toFixed(2)} m</b><br/>${d.clasificacion.etiqueta}` +
+      `<br/><button class="btn-mini" style="margin-top:6px;width:100%;background:#0284c7;color:#fff;border:none;padding:5px;" onclick="openMobileDiagnostic()">📊 Ver Diagnóstico y Zona Segura →</button>`
+    )
     .openPopup();
 }
 
@@ -736,6 +780,10 @@ window.printPointCertificate = () => {
   if (!lastPointData || !lastPointData.in_bounds) return;
   const d = lastPointData;
   const w = window.open("", "_blank", "width=760,height=860");
+  if (!w) {
+    alert("Tu navegador bloqueó la ventana emergente de impresión. Habilitá pop-ups para este sitio para guardar la Ficha Técnica en PDF.");
+    return;
+  }
   w.document.write(`<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"/><title>Ficha Técnica Altimétrica — Alerta Hídrica Formosa</title>
     <style>body{font-family:Segoe UI,Arial,sans-serif;padding:28px;color:#0f172a;max-width:700px;margin:auto;}
     h1{font-size:19px;margin:0;color:#0b1324;border-bottom:3px solid #dc2626;padding-bottom:8px;}
@@ -959,7 +1007,29 @@ function wireUI() {
       document.querySelectorAll(".tab-panel").forEach((x) => x.classList.remove("active"));
       t.classList.add("active");
       document.getElementById(t.dataset.tab).classList.add("active");
+      // Force Chart.js resize after hidden tab becomes visible (prevents 0px canvas on mobile!)
+      setTimeout(() => {
+        [chartHydro, chartRain, chartHourly, chartGlofas, chartProfile].forEach((ch) => {
+          if (ch) try { ch.resize(); } catch {}
+        });
+      }, 60);
     });
+  });
+
+  // Mobile Bottom Navigation & Sheet Controls
+  document.querySelectorAll(".mbn-btn").forEach((b) => {
+    b.addEventListener("click", () => {
+      const target = b.dataset.mob;
+      if (target === "map") closeMobileSheet();
+      else openMobileSheet(target);
+    });
+  });
+  document.getElementById("btn-close-sheet").addEventListener("click", closeMobileSheet);
+  document.getElementById("btn-fab-legend").addEventListener("click", () => {
+    document.getElementById("map-legend").classList.toggle("mobile-visible");
+  });
+  document.getElementById("btn-fab-gps").addEventListener("click", () => {
+    document.getElementById("btn-gps").click();
   });
 
   document.querySelectorAll(".reg-btn").forEach((b) => {
@@ -993,8 +1063,9 @@ function wireUI() {
   document.getElementById("btn-cancel-profile").addEventListener("click", () => toggleProfileMode(false));
   document.getElementById("btn-preset-profile").addEventListener("click", () => {
     profileLayerGroup.clearLayers();
-    const a = currentRegion === "clorinda" ? [-25.295, -57.742] : [-26.2225, -58.2864];
-    const b = currentRegion === "clorinda" ? [-25.276, -57.705] : [-26.2665, -58.2595];
+    let a = [-26.2225, -58.2864], b = [-26.2665, -58.2595];
+    if (currentRegion === "clorinda") { a = [-25.295, -57.742]; b = [-25.276, -57.705]; }
+    else if (currentRegion === "herradura") { a = [-26.412, -58.368]; b = [-26.505, -58.290]; }
     L.polyline([a, b], { color: "#00ffff", weight: 3, dashArray: "6,4" }).addTo(profileLayerGroup);
     map.fitBounds([a, b], { padding: [40, 40] });
     runProfile(a[0], a[1], b[0], b[1]);
@@ -1020,14 +1091,20 @@ window.addEventListener("DOMContentLoaded", async () => {
   regionsMeta = await fetch("/api/regions").then((r) => r.json());
   await Promise.all([loadEmergencyAndFacilities(), loadLiveTelemetry(false), loadCitizenReports()]);
 
-  // Deep-link support: ?lat=...&lon=...&region=...
+  // Deep-link & SEO regional landing support (?lat=...&lon=...&region=... OR /zona/virgen-del-carmen)
   const params = new URLSearchParams(window.location.search);
-  const pLat = parseFloat(params.get("lat"));
-  const pLon = parseFloat(params.get("lon"));
-  const pReg = params.get("region");
+  const initRoute = window.__INITIAL_ROUTE__ || {};
+  const pLat = Number.isFinite(parseFloat(params.get("lat"))) ? parseFloat(params.get("lat")) : initRoute.lat;
+  const pLon = Number.isFinite(parseFloat(params.get("lon"))) ? parseFloat(params.get("lon")) : initRoute.lon;
+  const pReg = params.get("region") || initRoute.region;
 
   const startReg = (pReg && regionsMeta[pReg]) ? pReg : "formosa";
   await switchRegion(startReg, false);
+
+  if (initRoute.tab) {
+    if (window.innerWidth <= 920) openMobileSheet(initRoute.tab);
+    else { const el = document.querySelector(`.tab[data-tab="${initRoute.tab}"]`); if (el) el.click(); }
+  }
 
   if (Number.isFinite(pLat) && Number.isFinite(pLon)) {
     await inspectCoordinate(pLat, pLon, true);

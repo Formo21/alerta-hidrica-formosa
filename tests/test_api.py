@@ -21,6 +21,15 @@ def run_tests():
 
     tests = [
         ("/", "text/html"),
+        ("/robots.txt", "text/plain"),
+        ("/sitemap.xml", "application/xml"),
+        ("/static/og-preview.png", "image/png"),
+        ("/zona/virgen-del-carmen", "text/html"),
+        ("/zona/lote-rural-222", "text/html"),
+        ("/zona/pueblo-de-dios", "text/html"),
+        ("/zona/clorinda", "text/html"),
+        ("/zona/herradura", "text/html"),
+        ("/emergencias", "text/html"),
         ("/favicon.ico", "image/svg+xml"),
         ("/static/manifest.json", "application/json"),
         ("/static/app.js", "javascript"),
