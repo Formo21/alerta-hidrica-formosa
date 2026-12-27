@@ -340,7 +340,10 @@ async def export_barrios_json(region: str = Query("formosa")):
 
 
 SITE_URL = os.getenv("SITE_URL", "https://alertahidricaformosa.onrender.com").rstrip("/")
-GOOGLE_SITE_VERIFICATION = os.getenv("GOOGLE_SITE_VERIFICATION", "").strip()
+GOOGLE_SITE_VERIFICATION = os.getenv(
+    "GOOGLE_SITE_VERIFICATION",
+    "DHdSs_jCQoqR1izKK3Nq3vQB6YeKrrKaqHO74vbcWlc",
+).strip()
 
 SEO_LANDINGS = {
     "home": {
