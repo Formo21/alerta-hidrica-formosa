@@ -105,12 +105,28 @@ def run_tests():
     live = client.get("/api/live/all").json()
     print(f"HOURLY 48H CHECK: {len(live['weather_flood'].get('hourly_48h_formosa', []))} hours loaded | Formosa={live['puerto_formosa_live_m']}m | Pilcomayo={live['puerto_pilcomayo_live_m']}m")
 
+    # Security check: verify zero bank CBUs or Aliases in /api/emergency
+    em = client.get("/api/emergency").json()
+    em_text = str(em).lower()
+    assert "01102620" not in em_text and "07201697" not in em_text and "donaciones_economicas" not in em_text
+    for c in em["acopio_centers"]:
+        assert "cbu" not in c and "alias" not in c, f"Unexpected bank data in {c['nombre']}"
+    print("  PASS [SECURITY] Zero CBUs/Aliases in /api/emergency (official sites only)")
+
+    # Audit check: verify v3.2.0 and all 6 live upstream sources
+    aud = client.get("/api/audit").json()
+    assert aud["version"] == "3.2.0", f"Expected 3.2.0, got {aud['version']}"
+    up = aud["upstream_status"]
+    print(f"AUDIT v3.2.0 CHECK: {up} | pna_source={aud.get('pna_source')} | weather_provider={aud.get('weather_provider')}")
+    assert up["prefectura_naval_argentina"] is True, "PNA (direct or via INA) should be live!"
+    assert up["open_meteo_weather"] is True, "Weather (Open-Meteo or MET Norway) should be live!"
+
     # Reject out-of-bounds citizen report (validation check without polluting DB)
     r_bad = client.post("/api/reports", json={"lat": -34.6, "lon": -58.4, "categoria": "agua_calle", "barrio": "Test", "descripcion": "Fuera de Formosa"})
     assert r_bad.status_code in (400, 422), f"Expected validation reject, got {r_bad.status_code}"
     print("  PASS [VALIDATION] Out-of-bounds citizen report rejected properly")
 
-    print("\nALL 55+ V3.0 ENDPOINT TESTS PASSED!")
+    print("\nALL 57+ V3.2.0 ENDPOINT, SECURITY & TELEMETRY TESTS PASSED!")
 
 
 if __name__ == "__main__":

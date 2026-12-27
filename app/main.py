@@ -60,13 +60,13 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(
-    title="Alerta Hídrica Formosa v3.0 — Plataforma Cívica y Científica en Tiempo Real",
+    title="Alerta Hídrica Formosa v3.2 — Plataforma Cívica y Científica en Tiempo Real",
     description=(
         "Monitor hidrológico, cartográfico, radar Doppler y satelital multi-región en tiempo real para "
         "Formosa Capital (Mojón de Fierro → Virgen del Carmen, Lote Rural 222 y Pueblo de Dios), "
         "Clorinda / Puerto Pilcomayo y Herradura / Banco Payaguá."
     ),
-    version="3.0.0",
+    version="3.2.0",
     lifespan=lifespan,
 )
 
@@ -83,7 +83,7 @@ async def health():
     return {
         "status": "ok",
         "service": "alerta-hidrica-formosa",
-        "version": "3.1.0",
+        "version": "3.2.0",
         "regions": list(elev_engine.regions.keys()),
     }
 
@@ -283,10 +283,12 @@ async def get_emergency_hub():
 async def scientific_audit():
     live = await live_service.get_all()
     return {
-        "version": "3.1.0",
+        "version": "3.2.0",
         "updated_at_art": live["updated_at_art"],
         "is_seed_cache": live["is_seed_cache"],
         "last_refresh_ms": live["last_refresh_ms"],
+        "pna_source": live["pna"].get("source", "Prefectura Naval Argentina"),
+        "weather_provider": live["weather_flood"].get("weather_provider", "Open-Meteo"),
         "upstream_status": {
             "prefectura_naval_argentina": live["pna"]["live"],
             "ina_observed": live["ina"]["live_obs"],

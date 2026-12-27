@@ -322,8 +322,7 @@ async function loadEmergencyAndFacilities() {
           <div><b>Dirección:</b> ${a.direccion}</div>
           <div><b>Horario / Tel:</b> ${a.horario}${a.telefono ? " · " + a.telefono : ""}</div>
           <div><b>Reciben:</b> ${a.reciben}</div>
-          ${a.alias ? `<span class="copy-pill" onclick="copyText('${a.alias}', this)">📋 Alias: ${a.alias}</span>` : ""}
-          ${a.cbu ? `<span class="copy-pill" onclick="copyText('${a.cbu}', this)">📋 CBU: ${a.cbu}</span>` : ""}
+          ${a.sitio_oficial ? `<a class="copy-pill" style="text-decoration:none;display:inline-block;" href="${a.sitio_oficial}" target="_blank" rel="noopener">🌐 Sitio Oficial (donaciones verificadas)</a>` : ""}
         </div>
       </div>`
     )
@@ -336,7 +335,7 @@ async function loadEmergencyAndFacilities() {
         html: `<div style="background:#16a34a;color:#fff;border:2px solid #fff;border-radius:50%;width:24px;height:24px;display:flex;align-items:center;justify-content:center;font-size:13px;box-shadow:0 2px 6px rgba(0,0,0,0.4);">📦</div>`,
         iconSize: [24, 24], iconAnchor: [12, 12],
       }),
-    }).bindPopup(`<b>${a.nombre}</b><br/>${a.direccion}<br/><b>Reciben:</b> ${a.reciben}${a.alias ? `<br/><b>Alias:</b> ${a.alias}` : ""}`)
+    }).bindPopup(`<b>${a.nombre}</b><br/>${a.direccion}<br/><b>Reciben:</b> ${a.reciben}${a.sitio_oficial ? `<br/><a href="${a.sitio_oficial}" target="_blank" rel="noopener">🌐 Sitio Oficial</a>` : ""}`)
   );
   // Hydrometers (Puerto Formosa + Puerto Pilcomayo)
   [
@@ -628,12 +627,14 @@ function renderTablesAndCharts() {
 async function loadAuditPanel() {
   const aud = await fetch("/api/audit").then((r) => r.json());
   const up = aud.upstream_status;
+  const pnaLbl = (aud.pna_source || "").includes("INA") ? "PNA (vía INA)" : "PNA";
+  const wProv = (aud.weather_provider || "Open-Meteo").includes("MET Norway") ? "Clima (MET Norway)" : "Clima (Open-Meteo)";
   const pill = (lbl, ok) => `<span class="${ok ? "pill-ok" : "pill-warn"}">${ok ? "✅" : "⚠️"} ${lbl}</span>`;
   document.getElementById("audit-pills").innerHTML = [
-    pill("PNA", up.prefectura_naval_argentina),
+    pill(pnaLbl, up.prefectura_naval_argentina),
     pill("INA Obs", up.ina_observed),
     pill("INA Prono", up.ina_forecast_cal312),
-    pill("Open-Meteo", up.open_meteo_weather),
+    pill(wProv, up.open_meteo_weather),
     pill("GloFAS", up.copernicus_glofas),
     pill("Sentinel-1C", up.sentinel1_stac),
   ].join("");
@@ -807,7 +808,7 @@ window.printPointCertificate = () => {
       <tr><th>Aviso hidráulico</th><td>${d.aviso_hidraulico}</td></tr>
     </table>
     <div class="foot"><b>Metodología:</b> Copernicus DEM GLO-30 filtrado a terreno desnudo y calibrado con Puntos Fijos IGN de Alta Precisión + ESA Sentinel-1C RTC 10 m + telemetría oficial PNA/INA.<br/>
-    <b>Plataforma:</b> Alerta Hídrica Formosa v3.0 — Gabriel Oscar Casco (Investigador Independiente, Formosa, Argentina). Documento informativo orientativo; no reemplaza mensura profesional ni directivas de Defensa Civil (103).</div>
+    <b>Plataforma:</b> Alerta Hídrica Formosa v3.2 — Gabriel Oscar Casco (Investigador Independiente, Formosa, Argentina). Documento informativo orientativo; no reemplaza mensura profesional ni directivas de Defensa Civil (103).</div>
     <script>window.onload=()=>window.print();</script></body></html>`);
   w.document.close();
 };
