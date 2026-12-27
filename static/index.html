@@ -1,0 +1,297 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Alerta Hídrica Formosa — Tiempo Real · Mapa Calibrado · Emergencias</title>
+  <meta name="description" content="Plataforma cívica y científica en tiempo real para monitorear la crecida del río Paraguay en la Ciudad de Formosa, Virgen del Carmen, Lote Rural 222 y Pueblo de Dios. Datos oficiales de PNA, INA, IGN, RENABAP y ESA Sentinel-1C." />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <!-- TOP LIVE TELEMETRY BAR -->
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-pulse" title="Telemetría en vivo"></div>
+      <div>
+        <div class="brand-title">ALERTA HÍDRICA FORMOSA</div>
+        <div class="brand-sub">Capital · Virgen del Carmen · Lote Rural 222 · Pueblo de Dios</div>
+      </div>
+    </div>
+
+    <div class="kpi-strip">
+      <div class="kpi kpi-danger">
+        <span class="kpi-label">PUERTO FORMOSA (PNA)</span>
+        <span class="kpi-val" id="kpi-river">-- m</span>
+        <span class="kpi-sub" id="kpi-river-state">Cargando en vivo...</span>
+      </div>
+      <div class="kpi kpi-warn">
+        <span class="kpi-label">VS RÉCORD 1983 (10,73 m)</span>
+        <span class="kpi-val" id="kpi-1983">--</span>
+        <span class="kpi-sub" id="kpi-ina-peak">Pronóstico INA/Clima: --</span>
+      </div>
+      <div class="kpi kpi-rain">
+        <span class="kpi-label">CLIMA Y LLUVIA 7D</span>
+        <span class="kpi-val" id="kpi-rain">-- mm</span>
+        <span class="kpi-sub" id="kpi-temp">Cargando clima...</span>
+      </div>
+      <div class="kpi kpi-pump" id="kpi-pump-box">
+        <span class="kpi-label">ESTRÉS BOMBEO INTERNO</span>
+        <span class="kpi-val" id="kpi-pump">--/100</span>
+        <span class="kpi-sub" id="kpi-pump-sub">15 estaciones · compuertas</span>
+      </div>
+    </div>
+
+    <div class="top-actions">
+      <button class="btn-refresh" id="btn-refresh" title="Actualizar datos oficiales en vivo">🔄 Actualizar</button>
+      <button class="btn-mobile-panel" id="btn-toggle-sidebar">☰ Panel</button>
+    </div>
+  </header>
+
+  <!-- MAIN SPLIT LAYOUT -->
+  <div class="workspace">
+    <!-- LEFT/DRAWER CONTROL & ANALYTICS SIDEBAR -->
+    <aside class="sidebar" id="sidebar">
+      <nav class="tabs" role="tablist">
+        <button class="tab active" data-tab="tab-consulta">📍 Mapa &amp; Cota</button>
+        <button class="tab" data-tab="tab-rio">📈 Río &amp; Predicción</button>
+        <button class="tab" data-tab="tab-clima">⛈️ Clima</button>
+        <button class="tab" data-tab="tab-ayuda">🆘 Ayuda &amp; Acopio</button>
+        <button class="tab" data-tab="tab-ciencia">🔬 Ciencia &amp; APIs</button>
+      </nav>
+
+      <!-- TAB 1: CONSULTA DE COORDENADAS, CAPAS Y SIMULADOR -->
+      <section class="tab-panel active" id="tab-consulta">
+        <div class="card">
+          <h3>🔎 Consultar Mi Casa / Coordenadas</h3>
+          <p class="hint">Tocá cualquier punto del mapa, usá tu GPS o pegá coordenadas (ej: <code>-26.2525, -58.2550</code>) o nombre de calle/barrio:</p>
+          <div class="search-row">
+            <input type="text" id="coord-input" placeholder="-26.2525, -58.2550 o calle / barrio..." />
+            <button class="btn-primary" id="btn-search">Ir</button>
+          </div>
+          <div class="btn-row">
+            <button class="btn-secondary" id="btn-gps">📍 Usar mi GPS</button>
+            <button class="btn-secondary" id="btn-profile-mode">📐 Trazar Perfil A→B</button>
+          </div>
+        </div>
+
+        <!-- DIAGNOSTIC RESULT CARD -->
+        <div class="card diag-card" id="point-result">
+          <div class="diag-empty">
+            👆 <b>Hacé clic en el mapa</b> o elegí un sector abajo para conocer la cota calibrada exacta (m IGN / Escala Pto. Formosa), el margen frente al río actual y si detectó agua Sentinel-1C.
+          </div>
+        </div>
+
+        <!-- QUICK JUMP BARRIOS -->
+        <div class="card">
+          <h3>🧭 Accesos Rápidos (Capital y Expansión Sur)</h3>
+          <div class="chip-grid" id="quick-chips"></div>
+        </div>
+
+        <!-- DYNAMIC WATER LEVEL SIMULATOR -->
+        <div class="card">
+          <div class="row-between">
+            <h3>🌊 Simulador de Nivel del Río</h3>
+            <label class="switch-inline">
+              <input type="checkbox" id="chk-sim-layer" />
+              <span>Activar capa</span>
+            </label>
+          </div>
+          <div class="slider-header">
+            <span>Cota simulada:</span>
+            <strong class="mono-big" id="sim-level-val">10,14 m</strong>
+          </div>
+          <input type="range" id="sim-slider" min="7.50" max="12.50" step="0.05" value="10.14" />
+          <div class="preset-row">
+            <button class="btn-mini" data-sim="8.30">Evac 8,30</button>
+            <button class="btn-mini" data-sim="9.69">24/12: 9,69</button>
+            <button class="btn-mini btn-mini-red" id="btn-sim-live" data-sim="10.14">HOY</button>
+            <button class="btn-mini" data-sim="10.73">1983: 10,73</button>
+            <button class="btn-mini" data-sim="11.70">Def 11,70</button>
+          </div>
+          <div class="sim-stats" id="sim-stats">Activá la capa simulada para visualizar el terreno bajo cualquier cota de crecida.</div>
+        </div>
+
+        <!-- OVERLAY CONTROLS -->
+        <div class="card">
+          <h3>🗺️ Capas y Transparencia</h3>
+          <div class="layer-checks">
+            <label><input type="checkbox" id="lyr-aptitud" checked /> Zonificación de Aptitud (Calibrada IGN · 6 clases)</label>
+            <label><input type="checkbox" id="lyr-s1c" checked /> Agua Radar Sentinel-1C (24/12 + expansión 19→24)</label>
+            <label><input type="checkbox" id="lyr-renabap" checked /> Polígonos Oficiales RENABAP (50 barrios)</label>
+            <label><input type="checkbox" id="lyr-defenses" checked /> Anillo de Defensa y Riacho San Hilario</label>
+            <label><input type="checkbox" id="lyr-ign" checked /> Puntos Fijos IGN de Alta Precisión</label>
+            <label><input type="checkbox" id="lyr-acopio" checked /> Centros de Acopio, Ayuda y Emergencias</label>
+          </div>
+          <div class="opacity-row">
+            <span>Opacidad capas raster:</span>
+            <input type="range" id="opacity-slider" min="0.15" max="1.0" step="0.05" value="0.78" />
+            <span id="opacity-val">78%</span>
+          </div>
+        </div>
+
+        <!-- PROFILE CHART CONTAINER (Hidden until profile computed) -->
+        <div class="card" id="profile-card" style="display:none;">
+          <div class="row-between">
+            <h3>📐 Perfil Topográfico A → B</h3>
+            <button class="btn-mini" id="btn-preset-profile">Lote 222 → V. Carmen</button>
+          </div>
+          <div class="chart-wrap-sm"><canvas id="chart-profile"></canvas></div>
+          <p class="hint" id="profile-meta"></p>
+        </div>
+      </section>
+
+      <!-- TAB 2: HIDROGRAMA Y PREDICCIÓN ACOPLADA AL CLIMA -->
+      <section class="tab-panel" id="tab-rio">
+        <div class="card">
+          <h3>📈 Hidrograma y Predicción Acoplada al Clima</h3>
+          <p class="hint">
+            Combina lecturas observadas de <b>PNA/INA</b>, pronóstico oficial <b>INA (cal 312)</b>, ajuste por sesgo actual y un escenario acoplado a las <b>lluvias pronosticadas en Formosa + Asunción</b> (retardo hidráulico de cuenca 2–4 días).
+          </p>
+          <div class="chart-wrap"><canvas id="chart-hydro"></canvas></div>
+          <div class="pred-summary" id="pred-summary"></div>
+        </div>
+
+        <div class="card">
+          <h3>🚢 Cuenca del Río Paraguay en Vivo (PNA)</h3>
+          <div class="table-wrap">
+            <table class="data-table" id="pna-table">
+              <thead>
+                <tr><th>Puerto</th><th>Actual</th><th>Var.</th><th>Evac.</th><th>Estado</th></tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+          <p class="hint" id="pna-source-note"></p>
+        </div>
+      </section>
+
+      <!-- TAB 3: CLIMA, LLUVIAS Y ESTRÉS DE BOMBEO -->
+      <section class="tab-panel" id="tab-clima">
+        <div class="card">
+          <h3>⛈️ Condiciones Actuales y Acumulados</h3>
+          <div class="weather-grid" id="weather-cards"></div>
+        </div>
+
+        <div class="card">
+          <h3>🌧️ Lluvia Diaria: Formosa Capital vs Cuenca Alta (Asunción)</h3>
+          <div class="chart-wrap"><canvas id="chart-rain"></canvas></div>
+        </div>
+
+        <div class="card">
+          <h3>⚙️ Riesgo Compuesto: Compuertas y Estaciones de Bombeo</h3>
+          <div id="pumping-detail"></div>
+        </div>
+
+        <div class="card">
+          <h3>🌊 Caudal Fluvial GloFAS (Copernicus 30 días)</h3>
+          <div class="chart-wrap-sm"><canvas id="chart-glofas"></canvas></div>
+        </div>
+      </section>
+
+      <!-- TAB 4: EMERGENCIAS, ACOPIO Y AGRUPACIONES DE AYUDA -->
+      <section class="tab-panel" id="tab-ayuda">
+        <div class="card card-urgent">
+          <h3>🚨 Teléfonos Oficiales de Emergencia (Click para llamar)</h3>
+          <div class="emergency-grid" id="emergency-list"></div>
+        </div>
+
+        <div class="card">
+          <h3>📦 Centros de Acopio y Agrupaciones de Ayuda Verificadas</h3>
+          <p class="hint">Tocá «Ver en mapa» en cualquier centro para ubicarlo. Todos los datos provienen de fuentes institucionales y prensa provincial (Dic 2026).</p>
+          <div id="acopio-list"></div>
+        </div>
+
+        <div class="card">
+          <h3>✅ Qué Donar Prioritariamente</h3>
+          <ul class="priority-list" id="priority-list"></ul>
+          <p class="note-box" id="nota-ropa"></p>
+        </div>
+
+        <div class="card">
+          <h3>🛡️ Protocolo de Seguridad en Inundaciones</h3>
+          <div id="safety-list"></div>
+        </div>
+      </section>
+
+      <!-- TAB 5: CIENCIA, CALIBRACIÓN Y APIS ABIERTAS -->
+      <section class="tab-panel" id="tab-ciencia">
+        <div class="card">
+          <h3>🛰️ Calibración Geodésica y Radar Sentinel-1C</h3>
+          <ul class="sci-list">
+            <li><b>Modelo Digital:</b> Copernicus DEM GLO-30 (TanDEM-X) filtrado a terreno desnudo (percentil 10%, ventana 5×5) y corregido al datum oficial IGN SRVN16 (`-0,175 m`).</li>
+            <li><b>Validación Empírica:</b> Contrastado contra <b>14 Puntos Fijos IGN de Alta Precisión</b> dentro del dominio → <b>RMSE = 0,436 m · MAE = 0,328 m · MAD = 0,301 m</b> (cero escala Puerto Formosa = <code>47,30 m IGN</code>).</li>
+            <li><b>Radar SAR 10 m:</b> Mosaico real ESA Sentinel-1C RTC (<code>19/12/2026</code> = 44,25 km² y <code>24/12/2026</code> = 58,59 km² → <b>+16,44 km²</b> inundados en 5 días).</li>
+          </ul>
+          <div id="s1-freshness" class="note-box"></div>
+        </div>
+
+        <div class="card">
+          <h3>⬇️ Descarga de Datos Abiertos y API REST</h3>
+          <div class="export-grid">
+            <a class="btn-export" href="/api/export/barrios.csv" target="_blank">📄 Barrios Riesgo (CSV)</a>
+            <a class="btn-export" href="/api/export/barrios.json" target="_blank">🧾 Barrios Riesgo (JSON)</a>
+            <a class="btn-export" href="/api/geojson/renabap" target="_blank">🗺️ RENABAP (GeoJSON)</a>
+            <a class="btn-export" href="/api/geojson/ign-benchmarks" target="_blank">📐 PF IGN (GeoJSON)</a>
+            <a class="btn-export" href="/api/live/all" target="_blank">⚡ Telemetría Viva (JSON)</a>
+            <a class="btn-export btn-export-accent" href="/docs" target="_blank">🔧 Swagger OpenAPI (/docs)</a>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>🏛️ Catálogo de APIs Gubernamentales y Satelitales</h3>
+          <div id="api-directory"></div>
+        </div>
+
+        <div class="card footer-card">
+          <p><b>Autoría Científica y Desarrollo:</b><br/>Gabriel Oscar Casco &lt;omegavirtualmachine@gmail.com&gt;<br/>Investigador Científico Independiente — Formosa, Argentina.</p>
+          <p class="hint">Plataforma abierta de monitoreo informativo y científico. Ante emergencias reales siga siempre las indicaciones de Defensa Civil (103), Prefectura Naval (106) y autoridades provinciales/municipales.</p>
+        </div>
+      </section>
+    </aside>
+
+    <!-- RIGHT: INTERACTIVE MAP CANVAS -->
+    <main class="map-stage">
+      <!-- BASE MAP SWITCHER PILL BAR -->
+      <div class="basemap-bar" role="group" aria-label="Selector de mapa base">
+        <button class="bm-btn active" data-bm="streets">🗺️ Calles</button>
+        <button class="bm-btn" data-bm="satellite">🛰️ Satelital</button>
+        <button class="bm-btn" data-bm="hybrid">🛰️+🏷️ Híbrido</button>
+        <button class="bm-btn" data-bm="relief">⛰️ Relieve</button>
+        <button class="bm-btn" data-bm="dark">🌑 Científico</button>
+      </div>
+
+      <!-- PROFILE MODE BANNER -->
+      <div class="profile-banner" id="profile-banner" style="display:none;">
+        📐 <b>Modo Perfil Topográfico:</b> Hacé clic en el punto <b>A</b> y luego en el punto <b>B</b> sobre el mapa.
+        <button class="btn-mini" id="btn-cancel-profile">Cancelar</button>
+      </div>
+
+      <div id="map"></div>
+
+      <!-- FLOATING COMPACT LEGEND -->
+      <div class="map-legend" id="map-legend">
+        <div class="legend-title">Aptitud del Terreno (esc. Pto. Formosa)</div>
+        <div class="leg-row"><span class="sw" style="background:#4ea86d"></span> &gt; 12,20 m · Mejores aptitudes</div>
+        <div class="leg-row"><span class="sw" style="background:#b7df96"></span> 11,70–12,20 m · Medianamente apta</div>
+        <div class="leg-row"><span class="sw" style="background:#f5e99f"></span> 10,73–11,70 m · Apta si &lt; récord 1983</div>
+        <div class="leg-row"><span class="sw" style="background:#f2a679"></span> 10,14–10,73 m · Solo con defensa intacta</div>
+        <div class="leg-row"><span class="sw" style="background:#e05a47"></span> 9,69–10,14 m · Superada entre 24/12 y HOY</div>
+        <div class="leg-row"><span class="sw" style="background:#b02a37"></span> &lt; 9,69 m · Alto riesgo extremo</div>
+        <div class="leg-row"><span class="sw" style="background:#1876d2"></span> Agua radar Sentinel-1C (24/12)</div>
+        <div class="leg-row"><span class="sw" style="background:#00d4ff"></span> Expansión inundada 19/12 → 24/12</div>
+      </div>
+
+      <!-- LIVE TIMESTAMP BADGE -->
+      <div class="live-badge" id="live-badge">Actualizando telemetría...</div>
+    </main>
+  </div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+  <script src="/static/app.js"></script>
+</body>
+</html>
