@@ -23,6 +23,13 @@ def run_tests():
         ("/", "text/html"),
         ("/robots.txt", "text/plain"),
         ("/sitemap.xml", "application/xml"),
+        ("/llms.txt", "text/plain"),
+        ("/llms-full.txt", "text/plain"),
+        ("/openapi.json", "application/json"),
+        ("/.well-known/openapi.json", "application/json"),
+        ("/docs", "text/html"),
+        ("/redoc", "text/html"),
+        ("/api/stats", "application/json"),
         ("/static/og-preview.png", "image/png"),
         ("/zona/virgen-del-carmen", "text/html"),
         ("/zona/lote-rural-222", "text/html"),
@@ -113,20 +120,37 @@ def run_tests():
         assert "cbu" not in c and "alias" not in c, f"Unexpected bank data in {c['nombre']}"
     print("  PASS [SECURITY] Zero CBUs/Aliases in /api/emergency (official sites only)")
 
-    # Audit check: verify v3.2.0 and all 6 live upstream sources
+    # Audit check: verify v3.3.0, OpenAPI 3.1 schema cleanliness, /llms.txt, /api/stats, and live upstream sources
     aud = client.get("/api/audit").json()
-    assert aud["version"] == "3.2.0", f"Expected 3.2.0, got {aud['version']}"
+    assert aud["version"] == "3.3.0", f"Expected 3.3.0, got {aud['version']}"
     up = aud["upstream_status"]
-    print(f"AUDIT v3.2.0 CHECK: {up} | pna_source={aud.get('pna_source')} | weather_provider={aud.get('weather_provider')}")
+    print(f"AUDIT v3.3.0 CHECK: {up} | pna_source={aud.get('pna_source')} | weather_provider={aud.get('weather_provider')}")
     assert up["prefectura_naval_argentina"] is True, "PNA (direct or via INA) should be live!"
     assert up["open_meteo_weather"] is True, "Weather (Open-Meteo or MET Norway) should be live!"
+
+    # OpenAPI 3.1 & AI-discovery checks
+    oas = client.get("/openapi.json").json()
+    assert oas["info"]["version"] == "3.3.0"
+    assert len(oas.get("tags", [])) >= 5
+    assert "/" not in oas["paths"] and "/zona/{slug}" not in oas["paths"], "HTML routes should be hidden from OpenAPI schema"
+    assert "/api/point" in oas["paths"] and "/api/stats" in oas["paths"]
+    print(f"  PASS [OPENAPI 3.1] {len(oas['paths'])} clean API endpoints across {len(oas['tags'])} tags")
+
+    # Privacy-first analytics check (verify human vs bot separation & zero raw IP in output)
+    r_hum = client.get("/", headers={"User-Agent": "Mozilla/5.0 (Linux; Android 14) Chrome/130.0"})
+    assert r_hum.status_code == 200
+    st = client.get("/api/stats").json()
+    assert st["humans"]["pageviews"] >= 1
+    assert st["bots_and_crawlers"]["api_calls"] >= 1
+    assert "127.0.0.1" not in str(st), "Raw IP must never appear in /api/stats!"
+    print(f"  PASS [ANALYTICS] humans={st['humans']['pageviews']} pv / {st['humans']['unique_visitors_today']} uniq | bots={st['bots_and_crawlers']['api_calls']} api")
 
     # Reject out-of-bounds citizen report (validation check without polluting DB)
     r_bad = client.post("/api/reports", json={"lat": -34.6, "lon": -58.4, "categoria": "agua_calle", "barrio": "Test", "descripcion": "Fuera de Formosa"})
     assert r_bad.status_code in (400, 422), f"Expected validation reject, got {r_bad.status_code}"
     print("  PASS [VALIDATION] Out-of-bounds citizen report rejected properly")
 
-    print("\nALL 57+ V3.2.0 ENDPOINT, SECURITY & TELEMETRY TESTS PASSED!")
+    print("\nALL 64+ V3.3.0 ENDPOINT, OPENAPI, ANALYTICS, SECURITY & TELEMETRY TESTS PASSED!")
 
 
 if __name__ == "__main__":

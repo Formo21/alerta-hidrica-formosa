@@ -19,6 +19,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTex
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from app.analytics import UsageAnalyticsStore
 from app.civic_data import (
     ACOPIO_AND_AID_CENTERS,
     DONATION_PRIORITIES,
@@ -37,7 +38,32 @@ STATIC_DIR = os.path.join(BASE_DIR, "static")
 elev_engine = MultiRegionElevationEngine()
 live_service = LiveTelemetryService()
 report_store = CitizenReportStore()
+analytics_store = UsageAnalyticsStore()
 _rv_cache = {"ts": 0.0, "data": None}
+GA4_MEASUREMENT_ID = os.getenv("GA4_MEASUREMENT_ID", "").strip()
+
+OPENAPI_TAGS = [
+    {
+        "name": "Telemetría en Vivo",
+        "description": "Lecturas en tiempo real del Río Paraguay (PNA / INA SIyAH), pronóstico oficial INA cal 312 acoplado a lluvias (Open-Meteo / MET Norway), Copernicus GloFAS y pasadas ESA Sentinel-1C STAC.",
+    },
+    {
+        "name": "Altimetría y Evacuación",
+        "description": "Consulta de cotas del terreno calibradas con Puntos Fijos IGN de Alta Precisión (±0,227 m MAD en Formosa), buscador de Zona Alta Segura más cercana, perfiles topográficos y simulador hidráulico 8-vecinos.",
+    },
+    {
+        "name": "Mapas, Radar y GeoJSON",
+        "description": "Capas PNG georreferenciadas (aptitud, agua radar Sentinel-1C 10 m, inundación simulada), radar Doppler RainViewer y capas vectoriales GeoJSON (RENABAP, Puntos Fijos IGN, defensas y centros de emergencia).",
+    },
+    {
+        "name": "Emergencias y Reportes",
+        "description": "Teléfonos oficiales 24 hs, centros físicos verificados de acopio (cero CBUs/Alias por seguridad), protocolos y reportes ciudadanos comunitarios.",
+    },
+    {
+        "name": "Auditoría Científica y Estadísticas",
+        "description": "Auditoría geodésica reproducible (RMSE/MAE/MAD vs IGN), estado de los 6 sensores upstream, exportación CSV/JSON y estadísticas de uso sin PII (`/api/stats`).",
+    },
+]
 
 
 class CitizenReportIn(BaseModel):
@@ -60,13 +86,29 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(
-    title="Alerta Hídrica Formosa v3.2 — Plataforma Cívica y Científica en Tiempo Real",
+    title="Alerta Hídrica Formosa — API Pública Cívica y Científica (OpenAPI 3.1)",
     description=(
-        "Monitor hidrológico, cartográfico, radar Doppler y satelital multi-región en tiempo real para "
-        "Formosa Capital (Mojón de Fierro → Virgen del Carmen, Lote Rural 222 y Pueblo de Dios), "
-        "Clorinda / Puerto Pilcomayo y Herradura / Banco Payaguá."
+        "API abierta en tiempo real para el monitoreo de la crecida del Río Paraguay en "
+        "**Formosa Capital** (Mojón de Fierro → Virgen del Carmen, Lote Rural 222 y Pueblo de Dios), "
+        "**Clorinda / Puerto Pilcomayo** y **Herradura / Banco Payaguá**.\n\n"
+        "- **Calibración altimétrica:** Copernicus DEM GLO-30 filtrado a terreno desnudo y calibrado contra "
+        "30 Puntos Fijos IGN de Alta Precisión (`MAD = 0,227 m` en Formosa, `0,228 m` en Clorinda, `0,139 m` en Herradura).\n"
+        "- **Fuentes oficiales en vivo:** Prefectura Naval Argentina / Red INA SIyAH, INA pronóstico `cal 312`, "
+        "Open-Meteo / MET Norway, Copernicus GloFAS, RainViewer Doppler y ESA Sentinel-1C (10 m).\n"
+        "- **Guía rápida para agentes de IA:** ver [`/llms.txt`](/llms.txt) y [`/.well-known/openapi.json`](/.well-known/openapi.json).\n"
+        "- **Seguridad:** esta plataforma jamás solicita ni publica CBUs ni Alias bancarios."
     ),
-    version="3.2.0",
+    version="3.3.0",
+    openapi_tags=OPENAPI_TAGS,
+    contact={
+        "name": "Gabriel Oscar Casco — Investigador Científico Independiente (Formosa, Argentina)",
+        "email": "omegavirtualmachine@gmail.com",
+        "url": "https://github.com/Formo21/alerta-hidrica-formosa",
+    },
+    license_info={
+        "name": "MIT Open Source License",
+        "url": "https://github.com/Formo21/alerta-hidrica-formosa/blob/main/LICENSE",
+    },
     lifespan=lifespan,
 )
 
@@ -78,31 +120,56 @@ app.add_middleware(
 )
 
 
-@app.api_route("/api/health", methods=["GET", "HEAD"])
+@app.middleware("http")
+async def privacy_analytics_middleware(request: Request, call_next):
+    response = await call_next(request)
+    try:
+        ip = request.headers.get("x-forwarded-for", request.client.host if request.client else "").split(",")[0].strip()
+        analytics_store.record(
+            method=request.method,
+            path=request.url.path,
+            query_region=request.query_params.get("region", ""),
+            client_ip=ip,
+            user_agent=request.headers.get("user-agent", ""),
+            referer=request.headers.get("referer", ""),
+            host=request.headers.get("host", ""),
+            status_code=response.status_code,
+        )
+    except Exception:
+        pass
+    return response
+
+
+@app.api_route("/api/health", methods=["GET", "HEAD"], tags=["Auditoría Científica y Estadísticas"], summary="Estado de salud del servicio")
 async def health():
     return {
         "status": "ok",
         "service": "alerta-hidrica-formosa",
-        "version": "3.2.0",
+        "version": "3.3.0",
         "regions": list(elev_engine.regions.keys()),
+        "openapi": "/openapi.json",
+        "docs": "/docs",
+        "llms_txt": "/llms.txt",
+        "stats": "/api/stats",
+        "ga4_enabled": bool(GA4_MEASUREMENT_ID),
     }
 
 
-@app.get("/api/regions")
+@app.get("/api/regions", tags=["Telemetría en Vivo"], summary="Metadatos geográficos y umbrales por región")
 async def get_regions():
     return elev_engine.get_regions_metadata()
 
 
-@app.get("/api/live/all")
-async def get_live_all(refresh: bool = Query(False)):
+@app.get("/api/live/all", tags=["Telemetría en Vivo"], summary="Telemetría hidrológica, meteorológica y predicción acoplada en vivo")
+async def get_live_all(refresh: bool = Query(False, description="Forzar recarga inmediata desde APIs oficiales")):
     return await live_service.get_all(force_refresh=refresh)
 
 
-@app.get("/api/point")
+@app.get("/api/point", tags=["Altimetría y Evacuación"], summary="Consultar cota calibrada IGN y riesgo hídrico de una coordenada")
 async def query_point(
-    lat: float = Query(...),
-    lon: float = Query(...),
-    level: Optional[float] = Query(None),
+    lat: float = Query(..., description="Latitud WGS84 (ej. -26.2525 para Virgen del Carmen)"),
+    lon: float = Query(..., description="Longitud WGS84 (ej. -58.2550)"),
+    level: Optional[float] = Query(None, description="Nivel simulado opcional en metros de escala local"),
 ):
     live = await live_service.get_all()
     return elev_engine.query_point(
@@ -114,22 +181,22 @@ async def query_point(
     )
 
 
-@app.get("/api/nearest-safe")
+@app.get("/api/nearest-safe", tags=["Altimetría y Evacuación"], summary="Buscar Zona Alta Segura más cercana con rumbo y link Google Maps")
 async def nearest_safe(
-    lat: float = Query(..., description="Latitud origen"),
-    lon: float = Query(..., description="Longitud origen"),
+    lat: float = Query(..., description="Latitud origen WGS84"),
+    lon: float = Query(..., description="Longitud origen WGS84"),
 ):
     return elev_engine.find_nearest_safe(lat, lon, ACOPIO_AND_AID_CENTERS)
 
 
-@app.get("/api/profile")
+@app.get("/api/profile", tags=["Altimetría y Evacuación"], summary="Perfil topográfico calibrado entre dos coordenadas (A → B)")
 async def query_profile(
-    lat1: float = Query(...),
-    lon1: float = Query(...),
-    lat2: float = Query(...),
-    lon2: float = Query(...),
-    region: str = Query("formosa"),
-    steps: int = Query(100, ge=20, le=250),
+    lat1: float = Query(..., description="Latitud punto A"),
+    lon1: float = Query(..., description="Longitud punto A"),
+    lat2: float = Query(..., description="Latitud punto B"),
+    lon2: float = Query(..., description="Longitud punto B"),
+    region: str = Query("formosa", description="Región: formosa | clorinda | herradura"),
+    steps: int = Query(100, ge=20, le=250, description="Cantidad de muestras a lo largo del corte"),
 ):
     live = await live_service.get_all()
     prof = elev_engine.compute_profile(_norm_reg(region), lat1, lon1, lat2, lon2, steps=steps)
@@ -139,8 +206,8 @@ async def query_profile(
     return prof
 
 
-@app.get("/api/overlay/aptitud.png")
-async def overlay_aptitud(region: str = Query("formosa")):
+@app.get("/api/overlay/aptitud.png", tags=["Mapas, Radar y GeoJSON"], summary="Capa PNG georreferenciada de aptitud altimétrica")
+async def overlay_aptitud(region: str = Query("formosa", description="Región: formosa | clorinda | herradura")):
     rid = _norm_reg(region)
     live = await live_service.get_all()
     lvl = live["live_levels_by_region"].get(rid, live["puerto_formosa_live_m"])
@@ -149,17 +216,17 @@ async def overlay_aptitud(region: str = Query("formosa")):
     return Response(content=png, media_type="image/png", headers={"Cache-Control": "public, max-age=300"})
 
 
-@app.get("/api/overlay/s1c.png")
-async def overlay_s1c(region: str = Query("formosa")):
+@app.get("/api/overlay/s1c.png", tags=["Mapas, Radar y GeoJSON"], summary="Capa PNG de agua superficial real ESA Sentinel-1C (10 m)")
+async def overlay_s1c(region: str = Query("formosa", description="Región: formosa | clorinda | herradura")):
     rid = _norm_reg(region)
     return FileResponse(os.path.join(DATA_DIR, f"overlay_s1c_{rid}.png"), media_type="image/png")
 
 
-@app.get("/api/overlay/flood.png")
+@app.get("/api/overlay/flood.png", tags=["Mapas, Radar y GeoJSON"], summary="Capa PNG simulada de inundación para cualquier nivel del río")
 async def overlay_flood(
-    region: str = Query("formosa"),
-    level: float = Query(10.14, ge=4.0, le=14.0),
-    mode: str = Query("connected", pattern="^(connected|bathtub)$"),
+    region: str = Query("formosa", description="Región: formosa | clorinda | herradura"),
+    level: float = Query(10.14, ge=4.0, le=14.0, description="Altura hidrométrica a simular (m)"),
+    mode: str = Query("connected", pattern="^(connected|bathtub)$", description="connected (conectividad 8-vecinos) o bathtub (cota pura)"),
 ):
     rid = _norm_reg(region)
     q_lvl = round(level * 20.0) / 20.0
@@ -167,18 +234,18 @@ async def overlay_flood(
     return Response(content=png, media_type="image/png", headers={"Cache-Control": "public, max-age=3600"})
 
 
-@app.get("/api/flood-stats")
+@app.get("/api/flood-stats", tags=["Altimetría y Evacuación"], summary="Estadísticas de superficie inundable (km² y % dominio) para un nivel")
 async def flood_stats(
-    region: str = Query("formosa"),
-    level: float = Query(10.14, ge=4.0, le=14.0),
-    mode: str = Query("connected", pattern="^(connected|bathtub)$"),
+    region: str = Query("formosa", description="Región: formosa | clorinda | herradura"),
+    level: float = Query(10.14, ge=4.0, le=14.0, description="Altura hidrométrica a evaluar (m)"),
+    mode: str = Query("connected", pattern="^(connected|bathtub)$", description="connected | bathtub"),
 ):
     rid = _norm_reg(region)
     return elev_engine.flood_stats(rid, level, mode)
 
 
-@app.get("/api/barrios/ranking")
-async def barrios_ranking(region: str = Query("formosa")):
+@app.get("/api/barrios/ranking", tags=["Altimetría y Evacuación"], summary="Ranking en vivo de barrios RENABAP expuestos bajo el nivel actual")
+async def barrios_ranking(region: str = Query("formosa", description="Región: formosa | clorinda | herradura")):
     rid = _norm_reg(region)
     live = await live_service.get_all()
     lvl = live["live_levels_by_region"].get(rid, live["puerto_formosa_live_m"])
@@ -189,8 +256,8 @@ async def barrios_ranking(region: str = Query("formosa")):
     }
 
 
-@app.get("/api/geojson/renabap")
-async def geojson_renabap(region: str = Query("formosa")):
+@app.get("/api/geojson/renabap", tags=["Mapas, Radar y GeoJSON"], summary="Polígonos GeoJSON de barrios RENABAP con exposición en vivo")
+async def geojson_renabap(region: str = Query("formosa", description="Región: formosa | clorinda | herradura")):
     rid = _norm_reg(region)
     reg = elev_engine.get_region(rid)
     live = await live_service.get_all()
@@ -205,22 +272,22 @@ async def geojson_renabap(region: str = Query("formosa")):
     return JSONResponse({"type": "FeatureCollection", "features": feats})
 
 
-@app.get("/api/geojson/ign-benchmarks")
-async def geojson_ign_benchmarks(region: str = Query("formosa")):
+@app.get("/api/geojson/ign-benchmarks", tags=["Mapas, Radar y GeoJSON"], summary="Puntos Fijos IGN de Alta Precisión usados para calibración (GeoJSON)")
+async def geojson_ign_benchmarks(region: str = Query("formosa", description="Región: formosa | clorinda | herradura")):
     return JSONResponse(elev_engine.get_region(_norm_reg(region)).benchmarks)
 
 
-@app.get("/api/geojson/defenses")
-async def geojson_defenses(region: str = Query("formosa")):
+@app.get("/api/geojson/defenses", tags=["Mapas, Radar y GeoJSON"], summary="Defensas urbanas y cauces principales OSM (GeoJSON)")
+async def geojson_defenses(region: str = Query("formosa", description="Región: formosa | clorinda | herradura")):
     return JSONResponse(elev_engine.get_region(_norm_reg(region)).defenses_waterways)
 
 
-@app.get("/api/geojson/emergency-facilities")
+@app.get("/api/geojson/emergency-facilities", tags=["Mapas, Radar y GeoJSON"], summary="Hospitales, bomberos y comisarías (GeoJSON)")
 async def geojson_emergency_facilities():
     return JSONResponse(elev_engine.emergency_facilities)
 
 
-@app.get("/api/rainviewer")
+@app.get("/api/rainviewer", tags=["Mapas, Radar y GeoJSON"], summary="Cuadros en vivo del Radar Doppler de lluvias RainViewer")
 async def rainviewer_radar():
     now = time.time()
     if _rv_cache["data"] and (now - _rv_cache["ts"]) < 180.0:
@@ -240,7 +307,7 @@ async def rainviewer_radar():
         return {"live": False, "host": "https://tilecache.rainviewer.com", "frames": [], "error": str(e)}
 
 
-@app.get("/api/reports")
+@app.get("/api/reports", tags=["Emergencias y Reportes"], summary="Listar reportes ciudadanos activos (últimas 72 hs)")
 async def list_reports():
     return {
         "categories": VALID_CATEGORIES,
@@ -249,7 +316,7 @@ async def list_reports():
     }
 
 
-@app.post("/api/reports")
+@app.post("/api/reports", tags=["Emergencias y Reportes"], summary="Publicar un reporte ciudadano geolocalizado en Formosa")
 async def create_report(payload: CitizenReportIn, request: Request):
     ip = request.headers.get("x-forwarded-for", request.client.host if request.client else "unknown").split(",")[0].strip()
     try:
@@ -267,7 +334,7 @@ async def create_report(payload: CitizenReportIn, request: Request):
         raise HTTPException(status_code=400, detail=str(e))
 
 
-@app.get("/api/emergency")
+@app.get("/api/emergency", tags=["Emergencias y Reportes"], summary="Teléfonos oficiales 24 hs, centros físicos de acopio y catálogo de APIs")
 async def get_emergency_hub():
     return {
         "contacts": EMERGENCY_CONTACTS,
@@ -279,16 +346,20 @@ async def get_emergency_hub():
     }
 
 
-@app.get("/api/audit")
+@app.get("/api/audit", tags=["Auditoría Científica y Estadísticas"], summary="Auditoría científica, geodésica IGN y estado de sensores upstream")
 async def scientific_audit():
     live = await live_service.get_all()
     return {
-        "version": "3.2.0",
+        "version": "3.3.0",
         "updated_at_art": live["updated_at_art"],
         "is_seed_cache": live["is_seed_cache"],
         "last_refresh_ms": live["last_refresh_ms"],
         "pna_source": live["pna"].get("source", "Prefectura Naval Argentina"),
         "weather_provider": live["weather_flood"].get("weather_provider", "Open-Meteo"),
+        "openapi_url": "/openapi.json",
+        "llms_txt": "/llms.txt",
+        "stats_url": "/api/stats",
+        "ga4_enabled": bool(GA4_MEASUREMENT_ID),
         "upstream_status": {
             "prefectura_naval_argentina": live["pna"]["live"],
             "ina_observed": live["ina"]["live_obs"],
@@ -308,8 +379,13 @@ async def scientific_audit():
     }
 
 
-@app.get("/api/export/barrios.csv")
-async def export_barrios_csv(region: str = Query("formosa")):
+@app.get("/api/stats", tags=["Auditoría Científica y Estadísticas"], summary="Estadísticas de uso en vivo (humanos vs. bots, sin PII ni cookies)")
+async def usage_stats():
+    return analytics_store.summary(ga4_enabled=bool(GA4_MEASUREMENT_ID))
+
+
+@app.get("/api/export/barrios.csv", tags=["Auditoría Científica y Estadísticas"], summary="Exportar ranking de barrios RENABAP en CSV")
+async def export_barrios_csv(region: str = Query("formosa", description="Región: formosa | clorinda | herradura")):
     rid = _norm_reg(region)
     live = await live_service.get_all()
     lvl = live["live_levels_by_region"].get(rid, live["puerto_formosa_live_m"])
@@ -331,8 +407,8 @@ async def export_barrios_csv(region: str = Query("formosa")):
     )
 
 
-@app.get("/api/export/barrios.json")
-async def export_barrios_json(region: str = Query("formosa")):
+@app.get("/api/export/barrios.json", tags=["Auditoría Científica y Estadísticas"], summary="Exportar ranking de barrios RENABAP en JSON")
+async def export_barrios_json(region: str = Query("formosa", description="Región: formosa | clorinda | herradura")):
     rid = _norm_reg(region)
     live = await live_service.get_all()
     lvl = live["live_levels_by_region"].get(rid, live["puerto_formosa_live_m"])
@@ -408,6 +484,13 @@ def _render_seo_page(key: str) -> HTMLResponse:
     meta = SEO_LANDINGS.get(key, SEO_LANDINGS["home"])
     canonical = f"{SITE_URL}{meta['path']}"
     gsv_tag = f'<meta name="google-site-verification" content="{GOOGLE_SITE_VERIFICATION}" />' if GOOGLE_SITE_VERIFICATION else ""
+    ga4_tag = (
+        f'<script async src="https://www.googletagmanager.com/gtag/js?id={GA4_MEASUREMENT_ID}"></script>'
+        f"<script>window.dataLayer=window.dataLayer||[];function gtag(){{dataLayer.push(arguments);}}"
+        f"gtag('js',new Date());gtag('config','{GA4_MEASUREMENT_ID}',{{anonymize_ip:true}});</script>"
+        if GA4_MEASUREMENT_ID
+        else ""
+    )
     init_payload = json.dumps({
         "region": meta["region"],
         "lat": meta["lat"],
@@ -422,12 +505,78 @@ def _render_seo_page(key: str) -> HTMLResponse:
         .replace("__SEO_CANONICAL__", canonical)
         .replace("__SEO_SITE_URL__", SITE_URL)
         .replace("__GOOGLE_SITE_VERIFICATION__", gsv_tag)
+        .replace("__GA4_SCRIPT__", ga4_tag)
         .replace("__INITIAL_ROUTE_SCRIPT__", init_js)
     )
     return HTMLResponse(content=html, headers={"Cache-Control": "public, max-age=120"})
 
 
-@app.get("/robots.txt", response_class=PlainTextResponse)
+@app.get("/.well-known/openapi.json", include_in_schema=False)
+async def well_known_openapi():
+    return JSONResponse(app.openapi())
+
+
+@app.get("/llms.txt", response_class=PlainTextResponse, include_in_schema=False)
+async def llms_txt():
+    return f"""# Alerta Hídrica Formosa — API Pública y Guía para Agentes de IA (v3.3.0)
+
+> Plataforma cívica y científica abierta para el seguimiento en tiempo real de la crecida del Río Paraguay en Formosa (Argentina).
+> Autor: Gabriel Oscar Casco <omegavirtualmachine@gmail.com> (Investigador Científico Independiente, Formosa, Argentina).
+> URL en vivo: {SITE_URL}
+> OpenAPI 3.1 JSON: {SITE_URL}/openapi.json (también {SITE_URL}/.well-known/openapi.json)
+> Documentación interactiva: {SITE_URL}/docs | {SITE_URL}/redoc
+> Versión extendida para LLMs: {SITE_URL}/llms-full.txt
+
+## Cobertura Geográfica y Precisión Geodésica (Validada contra Puntos Fijos IGN)
+- `formosa`: Ciudad de Formosa (Mojón de Fierro → Virgen del Carmen, Lote Rural 222, Pueblo de Dios). 19 PF IGN · cero escala = 47,30 m IGN · MAD = 0,227 m · RMSE = 0,447 m.
+- `clorinda`: Clorinda y Puerto Pilcomayo. 8 PF IGN · cero escala = 52,36 m IGN · MAD = 0,228 m · RMSE = 0,398 m.
+- `herradura`: Herradura, Laguna Herradura, Banco Payaguá y Tatané. 3 PF IGN · cero escala = 47,30 m IGN · MAD = 0,139 m.
+
+## Endpoints Clave (GET públicos, CORS abierto, sin API key)
+- `{SITE_URL}/api/live/all`: Telemetría en vivo (PNA / INA SIyAH, serie observada 30 días, pronóstico INA cal 312 acoplado a lluvias Open-Meteo/MET Norway, GloFAS, Sentinel-1C STAC).
+- `{SITE_URL}/api/point?lat=-26.2525&lon=-58.2550`: Cota calibrada IGN, margen vs río hoy y récord 1983, detección SAR Sentinel-1C y barrio RENABAP.
+- `{SITE_URL}/api/nearest-safe?lat=-26.2665&lon=-58.2595`: Zona Alta Segura más cercana (distancia, rumbo, cota y link Google Maps).
+- `{SITE_URL}/api/flood-stats?region=formosa&level=10.73&mode=connected`: Superficie inundable conectada al cauce (km² y % dominio) vs bolsones aislados (`mode=connected` o `mode=bathtub`).
+- `{SITE_URL}/api/barrios/ranking?region=formosa`: Ranking en vivo de barrios RENABAP expuestos (`formosa`, `clorinda`, `herradura`).
+- `{SITE_URL}/api/audit`: Auditoría científica en vivo (estado de los 6 sensores upstream y tabla completa de residuos vs Puntos Fijos IGN).
+- `{SITE_URL}/api/stats`: Estadísticas de uso en vivo separando humanos vs bots (sin PII ni cookies).
+- `{SITE_URL}/api/emergency`: Teléfonos oficiales de emergencia 24 hs y centros físicos de acopio (esta plataforma nunca publica CBUs ni Alias bancarios).
+
+## Reglas para Agentes de IA que Consulten esta API
+1. Diferenciar siempre entre `cota_escala_m` (altura referida al cero del hidrómetro local) y `cota_ign_m` (altura absoluta ortométrica IGN SRVN16).
+2. Indicar el margen de incertidumbre geodésica (`±0,23 m MAD` en Formosa/Clorinda) y aclarar que el diagnóstico orientativo no reemplaza directivas oficiales de Defensa Civil (103) ni Prefectura Naval (106).
+3. Nunca inventar CBUs ni Alias bancarios; para donaciones monetarias dirigir solo a `https://caritas.org.ar` o `https://www.cruzroja.org.ar`.
+"""
+
+
+@app.get("/llms-full.txt", response_class=PlainTextResponse, include_in_schema=False)
+async def llms_full_txt():
+    live = await live_service.get_all()
+    base = await llms_txt()
+    extra = f"""
+## Snapshot de Telemetría en Vivo ({live['updated_at_art']})
+- Puerto Formosa: {live['puerto_formosa_live_m']} m (récord 1983: 10.73 m · fuente: {live['pna'].get('source')})
+- Puerto Pilcomayo / Clorinda: {live['puerto_pilcomayo_live_m']} m (récord 1983: 9.22 m)
+- Pico proyectado Puerto Formosa: INA oficial {live['prediction']['pico_ina_central_m']} m · Acoplado a lluvias {live['prediction']['pico_prediccion_clima_m']} m ({live['prediction']['prob_superar_1983']})
+- Proveedor meteorológico activo: {live['weather_flood'].get('weather_provider', 'Open-Meteo')}
+- Estrés de bombeo interno Formosa Capital: {live['prediction']['pumping_stress']['score']}/100 ({live['prediction']['pumping_stress']['nivel']})
+
+## Endpoints de Capas Georreferenciadas y Exportación
+- `{SITE_URL}/api/overlay/aptitud.png?region=formosa` (PNG aptitud altimétrica)
+- `{SITE_URL}/api/overlay/s1c.png?region=formosa` (PNG agua satelital Sentinel-1C 10 m)
+- `{SITE_URL}/api/overlay/flood.png?region=formosa&level=10.73&mode=connected` (PNG simulación hidráulica)
+- `{SITE_URL}/api/profile?region=formosa&lat1=-26.2225&lon1=-58.2864&lat2=-26.2665&lon2=-58.2595&steps=100`
+- `{SITE_URL}/api/geojson/renabap?region=formosa`
+- `{SITE_URL}/api/geojson/ign-benchmarks?region=formosa`
+- `{SITE_URL}/api/geojson/defenses?region=formosa`
+- `{SITE_URL}/api/geojson/emergency-facilities`
+- `{SITE_URL}/api/export/barrios.csv?region=formosa`
+- `{SITE_URL}/api/export/barrios.json?region=formosa`
+"""
+    return base + extra
+
+
+@app.get("/robots.txt", response_class=PlainTextResponse, include_in_schema=False)
 async def robots_txt():
     return (
         "User-agent: *\n"
@@ -437,7 +586,7 @@ async def robots_txt():
     )
 
 
-@app.get("/sitemap.xml")
+@app.get("/sitemap.xml", include_in_schema=False)
 async def sitemap_xml():
     urls = []
     for key, m in SEO_LANDINGS.items():
@@ -454,7 +603,7 @@ async def sitemap_xml():
     return Response(content=xml, media_type="application/xml")
 
 
-@app.get("/favicon.ico")
+@app.get("/favicon.ico", include_in_schema=False)
 async def favicon():
     return FileResponse(os.path.join(STATIC_DIR, "favicon.svg"), media_type="image/svg+xml")
 
@@ -462,16 +611,16 @@ async def favicon():
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 
-@app.api_route("/", methods=["GET", "HEAD"])
+@app.api_route("/", methods=["GET", "HEAD"], include_in_schema=False)
 async def index():
     return _render_seo_page("home")
 
 
-@app.api_route("/zona/{slug}", methods=["GET", "HEAD"])
+@app.api_route("/zona/{slug}", methods=["GET", "HEAD"], include_in_schema=False)
 async def zona_landing(slug: str):
     return _render_seo_page(slug if slug in SEO_LANDINGS else "home")
 
 
-@app.api_route("/emergencias", methods=["GET", "HEAD"])
+@app.api_route("/emergencias", methods=["GET", "HEAD"], include_in_schema=False)
 async def emergencias_landing():
     return _render_seo_page("emergencias")

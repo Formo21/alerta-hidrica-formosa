@@ -77,19 +77,20 @@
     ]
   }
   </script>
+  __GA4_SCRIPT__
   __INITIAL_ROUTE_SCRIPT__
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/static/styles.css?v=3.2.1" />
+  <link rel="stylesheet" href="/static/styles.css?v=3.3.0" />
 </head>
 <body>
   <!-- TOP LIVE TELEMETRY BAR -->
   <header class="topbar">
     <div class="brand">
       <span class="brand-pulse" title="Telemetría en vivo"></span>
-      <h1 class="brand-title">ALERTA HÍDRICA FORMOSA <span class="ver-tag">v3.2</span></h1>
+      <h1 class="brand-title">ALERTA HÍDRICA FORMOSA <span class="ver-tag">v3.3</span></h1>
     </div>
     <div class="region-switcher" role="group" aria-label="Selector de región">
       <button class="reg-btn active" data-region="formosa">📍 Capital + Sur</button>
@@ -362,7 +363,7 @@
         </div>
 
         <div class="card">
-          <h3>⬇️ Descarga de Datos Abiertos y API REST</h3>
+          <h3>⬇️ Descarga de Datos Abiertos, OpenAPI e IAs</h3>
           <div class="export-grid">
             <a class="btn-export" id="exp-csv" href="/api/export/barrios.csv?region=formosa" target="_blank">📄 Barrios (CSV)</a>
             <a class="btn-export" id="exp-json" href="/api/export/barrios.json?region=formosa" target="_blank">🧾 Barrios (JSON)</a>
@@ -370,7 +371,16 @@
             <a class="btn-export" id="exp-ign" href="/api/geojson/ign-benchmarks?region=formosa" target="_blank">📐 PF IGN (GeoJSON)</a>
             <a class="btn-export" href="/api/audit" target="_blank">🔍 Auditoría (JSON)</a>
             <a class="btn-export btn-export-accent" href="/docs" target="_blank">🔧 Swagger (/docs)</a>
+            <a class="btn-export" href="/redoc" target="_blank">📘 ReDoc (/redoc)</a>
+            <a class="btn-export" href="/openapi.json" target="_blank">📋 OpenAPI 3.1</a>
+            <a class="btn-export btn-export-accent" href="/llms.txt" target="_blank">🤖 Guía IAs (/llms.txt)</a>
+            <a class="btn-export" href="/api/stats" target="_blank">📊 Stats (/api/stats)</a>
           </div>
+        </div>
+
+        <div class="card">
+          <h3>📊 Uso en Vivo de la Plataforma (Sin Cookies / Sin PII)</h3>
+          <div id="usage-stats-box" class="note-box">Cargando estadísticas de uso...</div>
         </div>
 
         <div class="card">
@@ -439,6 +449,6 @@
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
-  <script src="/static/app.js?v=3.2.1"></script>
+  <script src="/static/app.js?v=3.3.0"></script>
 </body>
 </html>

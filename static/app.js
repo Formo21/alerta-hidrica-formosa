@@ -662,6 +662,20 @@ async function loadAuditPanel() {
     document.getElementById("s1-freshness").innerHTML =
       `<b>Sentinel-1C STAC (${s1.live ? "En vivo" : "Caché"}):</b> Capa radar activa <code>2026-12-24 09:20 UTC</code>. Pasadas recientes:<ul style="margin:3px 0 0 16px;padding:0;">${scenesHtml}</ul>`;
   }
+
+  try {
+    const st = await fetch("/api/stats").then((r) => r.json());
+    const h = st.humans || {};
+    const b = st.bots_and_crawlers || {};
+    const statsEl = document.getElementById("usage-stats-box");
+    if (statsEl) {
+      statsEl.innerHTML =
+        `<b>Visitantes humanos únicos (hoy / 24h):</b> ${h.unique_visitors_today ?? 0} / ${h.unique_visitors_24h ?? 0}<br/>` +
+        `<b>Vistas humanas:</b> ${h.pageviews ?? 0} · <b>Consultas de casa:</b> ${h.coordinate_checks ?? 0} · <b>Zonas Seguras:</b> ${h.safe_zone_searches ?? 0} · <b>Simulaciones:</b> ${h.flood_simulations ?? 0}<br/>` +
+        `<b>Bots / Buscadores / IAs:</b> ${b.pageviews ?? 0} págs · ${b.api_calls ?? 0} API · ${b.openapi_and_llms_txt_hits ?? 0} OpenAPI/llms.txt<br/>` +
+        `<span style="color:#64748b">Instancia activa hace ${st.uptime_hours} h · GA4 permanente: <b>${st.ga4_permanent_analytics_enabled ? "ACTIVO" : "pendiente"}</b></span>`;
+    }
+  } catch {}
 }
 
 async function inspectCoordinate(lat, lon, pan = true) {
@@ -712,6 +726,9 @@ async function inspectCoordinate(lat, lon, pan = true) {
 
   lastPointData = d;
   safeRouteGroup.clearLayers();
+  if (typeof window.gtag === "function") {
+    window.gtag("event", "check_coordinate", { region: d.region, risk_level: d.clasificacion.nivel_riesgo });
+  }
 
   box.innerHTML = `
     <span class="diag-badge" style="background:${d.clasificacion.color}">${d.clasificacion.etiqueta}</span>
@@ -750,6 +767,9 @@ async function inspectCoordinate(lat, lon, pan = true) {
 }
 
 window.findNearestSafe = async (lat, lon) => {
+  if (typeof window.gtag === "function") {
+    window.gtag("event", "find_nearest_safe", { region: currentRegion });
+  }
   const s = await fetch(`/api/nearest-safe?lat=${lat}&lon=${lon}`).then((r) => r.json());
   const box = document.getElementById("safe-result-box");
   if (!s.found) {
@@ -808,7 +828,7 @@ window.printPointCertificate = () => {
       <tr><th>Aviso hidráulico</th><td>${d.aviso_hidraulico}</td></tr>
     </table>
     <div class="foot"><b>Metodología:</b> Copernicus DEM GLO-30 filtrado a terreno desnudo y calibrado con Puntos Fijos IGN de Alta Precisión + ESA Sentinel-1C RTC 10 m + telemetría oficial PNA/INA.<br/>
-    <b>Plataforma:</b> Alerta Hídrica Formosa v3.2 — Gabriel Oscar Casco (Investigador Independiente, Formosa, Argentina). Documento informativo orientativo; no reemplaza mensura profesional ni directivas de Defensa Civil (103).</div>
+    <b>Plataforma:</b> Alerta Hídrica Formosa v3.3 — Gabriel Oscar Casco (Investigador Independiente, Formosa, Argentina). Documento informativo orientativo; no reemplaza mensura profesional ni directivas de Defensa Civil (103).</div>
     <script>window.onload=()=>window.print();</script></body></html>`);
   w.document.close();
 };
