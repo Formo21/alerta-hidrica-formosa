@@ -484,7 +484,73 @@ class LiveTelemetryService:
         res["hourly_48h_formosa"] = hourly_48h
         return res
 
+    async def _fetch_sat2_series(self, client: httpx.AsyncClient, series_id: int, label: str) -> Optional[Dict[str, Any]]:
+        """Fetch official INA SAT2 4-hourly telemetric hydrometer readings."""
+        try:
+            now = datetime.now(ARG_TZ)
+            t_start = (now - timedelta(days=3)).strftime("%Y-%m-%d")
+            t_end = (now + timedelta(days=2)).strftime("%Y-%m-%d")
+            r = await client.get(
+                f"https://alerta.ina.gob.ar/a5/obs/puntual/series/{series_id}/observaciones?timestart={t_start}&timeend={t_end}",
+                timeout=7.0,
+            )
+            if r.status_code != 200:
+                return None
+            raw = r.json()
+            rows = raw if isinstance(raw, list) else (raw.get("observaciones") or raw.get("rows") or raw.get("data") or [])
+            valid = []
+            for x in rows:
+                if not isinstance(x, dict) or x.get("valor") is None:
+                    continue
+                try:
+                    val = round(float(x["valor"]), 2)
+                except Exception:
+                    continue
+                ts_utc = str(x.get("timestart") or "")
+                try:
+                    dt_utc = datetime.fromisoformat(ts_utc.replace("Z", "+00:00"))
+                    dt_art = dt_utc.astimezone(ARG_TZ)
+                    ts_ms = int(dt_utc.timestamp() * 1000)
+                    art_str = dt_art.strftime("%Y-%m-%d %H:%M")
+                except Exception:
+                    ts_ms = 0
+                    art_str = ts_utc[:16].replace("T", " ")
+                valid.append({"ts_utc": ts_utc, "ts_ms": ts_ms, "fecha_hora_art": art_str, "altura_m": val})
+            if not valid:
+                return None
+            valid.sort(key=lambda item: item["ts_ms"])
+            latest = valid[-1]
+            prev = valid[-2] if len(valid) >= 2 else None
+            cutoff24 = latest["ts_ms"] - 24 * 3600 * 1000
+            last24 = [v for v in valid if v["ts_ms"] >= cutoff24] or [latest]
+            max24 = max(last24, key=lambda v: v["altura_m"])
+            diff_m = round(latest["altura_m"] - prev["altura_m"], 2) if prev else 0.0
+            return {
+                "series_id": series_id,
+                "label": label,
+                "live": True,
+                "latest_m": latest["altura_m"],
+                "latest_ts_utc": latest["ts_utc"],
+                "latest_ts_ms": latest["ts_ms"],
+                "latest_art": latest["fecha_hora_art"],
+                "prev_m": prev["altura_m"] if prev else None,
+                "diff_m": diff_m,
+                "max_24h_m": max24["altura_m"],
+                "max_24h_art": max24["fecha_hora_art"],
+                "recent": [{"fecha_hora_art": v["fecha_hora_art"], "altura_m": v["altura_m"]} for v in valid[-8:]],
+            }
+        except Exception:
+            return None
+
+    async def _fetch_ina_sat2(self, client: httpx.AsyncClient) -> Dict[str, Optional[Dict[str, Any]]]:
+        fsa, pil = await asyncio.gather(
+            self._fetch_sat2_series(client, 6951, "Puerto Formosa (INA SAT2 4h)"),
+            self._fetch_sat2_series(client, 6950, "Puerto Pilcomayo (INA SAT2 4h)"),
+        )
+        return {"formosa": fsa, "pilcomayo": pil}
+
     async def _fetch_sentinel_latest(self, client: httpx.AsyncClient) -> Dict[str, Any]:
+        overlay_date = "2026-12-24T09:20:00Z"
         try:
             now = datetime.now(timezone.utc)
             start = (now - timedelta(days=20)).strftime("%Y-%m-%dT00:00:00Z")
@@ -494,16 +560,22 @@ class LiveTelemetryService:
                     "collections": ["sentinel-1-rtc"],
                     "bbox": [-58.32, -26.31, -57.62, -25.23],
                     "datetime": f"{start}/{now.strftime('%Y-%m-%dT23:59:59Z')}",
-                    "limit": 6,
+                    "limit": 8,
                 },
                 timeout=10.0,
             )
             if r.status_code == 200:
                 feats = r.json().get("features", [])
+                scenes = [{"id": ft["id"], "datetime": ft["properties"].get("datetime")} for ft in feats]
+                dates = sorted([s["datetime"] for s in scenes if s.get("datetime")], reverse=True)
+                latest_date = dates[0] if dates else overlay_date
                 return {
                     "live": True,
-                    "overlay_date": "2026-12-24T09:20:00Z",
-                    "recent_scenes": [{"id": ft["id"], "datetime": ft["properties"].get("datetime")} for ft in feats],
+                    "overlay_date": overlay_date,
+                    "latest_stac_date": latest_date,
+                    "scene_count": len(scenes),
+                    "new_scene_available": latest_date[:10] > overlay_date[:10],
+                    "recent_scenes": scenes,
                 }
         except Exception:
             pass
@@ -588,25 +660,47 @@ class LiveTelemetryService:
             },
         }
 
-    def _build_payload_from_raw(self, pna: Dict, ina: Dict, wf: Dict, s1: Dict, is_seed: bool = False) -> Dict[str, Any]:
+    def _build_payload_from_raw(
+        self, pna: Dict, ina: Dict, wf: Dict, s1: Dict, sat2: Optional[Dict[str, Any]] = None, is_seed: bool = False
+    ) -> Dict[str, Any]:
         pna_fsa = next((p for p in pna["ports"] if "FORMOSA" in p["puerto"].upper()), None)
         pna_pil = next((p for p in pna["ports"] if "PILCOMAYO" in p["puerto"].upper()), None)
-        # Prefer live PNA; if PNA timed out from remote datacenter, automatically take live INA observed!
         ina_fsa_last = ina["observed_formosa"][-1]["altura_m"] if ina.get("observed_formosa") else 10.14
         ina_pil_last = ina["observed_pilcomayo"][-1]["altura_m"] if ina.get("observed_pilcomayo") else 9.44
+
         if pna.get("live") and pna_fsa and pna_fsa["altura_m"] is not None:
-            live_fsa = pna_fsa["altura_m"]
+            pna_fsa_daily = pna_fsa["altura_m"]
         elif ina.get("live_obs"):
-            live_fsa = max(ina_fsa_last, pna_fsa["altura_m"] if (pna_fsa and pna_fsa["altura_m"]) else 0.0)
+            pna_fsa_daily = max(ina_fsa_last, pna_fsa["altura_m"] if (pna_fsa and pna_fsa["altura_m"]) else 0.0)
         else:
-            live_fsa = pna_fsa["altura_m"] if (pna_fsa and pna_fsa["altura_m"]) else ina_fsa_last
+            pna_fsa_daily = pna_fsa["altura_m"] if (pna_fsa and pna_fsa["altura_m"]) else ina_fsa_last
 
         if pna.get("live") and pna_pil and pna_pil["altura_m"] is not None:
-            live_pil = pna_pil["altura_m"]
+            pna_pil_daily = pna_pil["altura_m"]
         elif ina.get("live_obs"):
-            live_pil = max(ina_pil_last, pna_pil["altura_m"] if (pna_pil and pna_pil["altura_m"]) else 0.0)
+            pna_pil_daily = max(ina_pil_last, pna_pil["altura_m"] if (pna_pil and pna_pil["altura_m"]) else 0.0)
         else:
-            live_pil = pna_pil["altura_m"] if (pna_pil and pna_pil["altura_m"]) else ina_pil_last
+            pna_pil_daily = pna_pil["altura_m"] if (pna_pil and pna_pil["altura_m"]) else ina_pil_last
+
+        def _parse_art_ms(s: Optional[str]) -> int:
+            if not s:
+                return 0
+            try:
+                iso = s.strip().replace(" ", "T")[:16] + ":00-03:00"
+                return int(datetime.fromisoformat(iso).timestamp() * 1000)
+            except Exception:
+                return 0
+
+        sat_fsa = (sat2 or {}).get("formosa")
+        sat_pil = (sat2 or {}).get("pilcomayo")
+        pna_fsa_ms = _parse_art_ms(pna_fsa.get("fecha_hora") if pna_fsa else None)
+        pna_pil_ms = _parse_art_ms(pna_pil.get("fecha_hora") if pna_pil else None)
+
+        use_sat_fsa = bool(sat_fsa and sat_fsa.get("live") and sat_fsa.get("latest_ts_ms", 0) > pna_fsa_ms)
+        use_sat_pil = bool(sat_pil and sat_pil.get("live") and sat_pil.get("latest_ts_ms", 0) > pna_pil_ms)
+
+        live_fsa = sat_fsa["latest_m"] if use_sat_fsa else pna_fsa_daily
+        live_pil = sat_pil["latest_m"] if use_sat_pil else pna_pil_daily
 
         pred = self._compute_weather_coupled_prediction(live_fsa, ina["forecast_cal312"], wf["locations"])
         return {
@@ -617,6 +711,12 @@ class LiveTelemetryService:
             "cache_ttl_sec": self.ttl_seconds,
             "puerto_formosa_live_m": live_fsa,
             "puerto_pilcomayo_live_m": live_pil,
+            "puerto_formosa_source": "INA SAT2 (4h)" if use_sat_fsa else pna.get("source"),
+            "puerto_pilcomayo_source": "INA SAT2 (4h)" if use_sat_pil else pna.get("source"),
+            "puerto_formosa_sat2": sat_fsa,
+            "puerto_pilcomayo_sat2": sat_pil,
+            "pna_daily_formosa_m": pna_fsa_daily,
+            "pna_daily_pilcomayo_m": pna_pil_daily,
             "live_levels_by_region": {"formosa": live_fsa, "clorinda": live_pil, "herradura": live_fsa},
             "forecast_peaks_by_region": {
                 "formosa": pred.get("pico_prediccion_clima_m", live_fsa),
@@ -648,18 +748,19 @@ class LiveTelemetryService:
             try:
                 async with httpx.AsyncClient(
                     verify=False,
-                    headers={"User-Agent": "AlertaHidricaFormosa/2.0 (Independent Scientific Civic Monitor)"},
+                    headers={"User-Agent": "AlertaHidricaFormosa/3.4 (Independent Scientific Civic Monitor)"},
                     follow_redirects=True,
                 ) as client:
-                    pna, ina, wf, s1 = await asyncio.gather(
+                    pna, ina, wf, s1, sat2 = await asyncio.gather(
                         self._fetch_pna(client),
                         self._fetch_ina(client),
                         self._fetch_weather_and_flood(client),
                         self._fetch_sentinel_latest(client),
+                        self._fetch_ina_sat2(client),
                     )
                 self._last_refresh_duration_ms = (time.perf_counter() - t0) * 1000.0
                 self._refreshing = False
-                self._cache = self._build_payload_from_raw(pna, ina, wf, s1, is_seed=False)
+                self._cache = self._build_payload_from_raw(pna, ina, wf, s1, sat2=sat2, is_seed=False)
                 self._cache_ts = time.time()
             except Exception:
                 self._refreshing = False

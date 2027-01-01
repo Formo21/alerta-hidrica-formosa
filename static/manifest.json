@@ -1,16 +1,33 @@
 {
+  "id": "/",
   "name": "Alerta Hídrica Formosa — Tiempo Real",
-  "short_name": "Alerta Formosa",
-  "description": "Monitor hidrológico, mapa calibrado IGN y emergencias en tiempo real para Formosa Capital, Virgen del Carmen, Lote Rural 222, Pueblo de Dios y Clorinda.",
+  "short_name": "AlertaFsa",
+  "description": "Monitor hidrológico, mapa calibrado IGN, asistente cívico, rutas seguras y emergencias en tiempo real para Formosa Capital, Virgen del Carmen, Lote Rural 222, Pueblo de Dios, Clorinda y Herradura.",
   "start_url": "/",
+  "scope": "/",
   "display": "standalone",
+  "orientation": "any",
+  "lang": "es-AR",
   "background_color": "#0b1324",
   "theme_color": "#0b1324",
   "icons": [
     {
-      "src": "/static/favicon.svg",
-      "sizes": "any",
-      "type": "image/svg+xml"
+      "src": "/static/pwa-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/static/pwa-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/static/pwa-maskable-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
     }
   ]
 }

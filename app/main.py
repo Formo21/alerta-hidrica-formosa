@@ -19,6 +19,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTex
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from app.ai_assistant import ask_civic_assistant, classify_citizen_report, list_known_places, resolve_place_by_query
 from app.analytics import UsageAnalyticsStore
 from app.civic_data import (
     ACOPIO_AND_AID_CENTERS,
@@ -31,6 +32,7 @@ from app.civic_data import (
 from app.elevation import DATA_DIR, MultiRegionElevationEngine, _pct_below_from_quantiles
 from app.live_data import LiveTelemetryService
 from app.reports import VALID_CATEGORIES, CitizenReportStore
+from app.routing import compute_safe_road_route
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 STATIC_DIR = os.path.join(BASE_DIR, "static")
@@ -75,6 +77,20 @@ class CitizenReportIn(BaseModel):
     contacto: str = Field("", max_length=60)
 
 
+class AssistantQueryIn(BaseModel):
+    question: str = Field(..., min_length=3, max_length=600)
+    lat: Optional[float] = None
+    lon: Optional[float] = None
+    region: str = "formosa"
+
+
+class ClassifyReportIn(BaseModel):
+    descripcion: str = Field("", max_length=400)
+    barrio: str = Field("", max_length=80)
+    photoBase64: Optional[str] = None
+    photoMimeType: Optional[str] = None
+
+
 def _norm_reg(region: str) -> str:
     return region if region in elev_engine.regions else "formosa"
 
@@ -98,7 +114,7 @@ app = FastAPI(
         "- **Guía rápida para agentes de IA:** ver [`/llms.txt`](/llms.txt) y [`/.well-known/openapi.json`](/.well-known/openapi.json).\n"
         "- **Seguridad:** esta plataforma jamás solicita ni publica CBUs ni Alias bancarios."
     ),
-    version="3.3.0",
+    version="3.4.3",
     openapi_tags=OPENAPI_TAGS,
     contact={
         "name": "Gabriel Oscar Casco — Investigador Científico Independiente (Formosa, Argentina)",
@@ -145,13 +161,14 @@ async def health():
     return {
         "status": "ok",
         "service": "alerta-hidrica-formosa",
-        "version": "3.3.0",
+        "version": "3.4.3",
         "regions": list(elev_engine.regions.keys()),
         "openapi": "/openapi.json",
         "docs": "/docs",
         "llms_txt": "/llms.txt",
         "stats": "/api/stats",
         "ga4_enabled": bool(GA4_MEASUREMENT_ID),
+        "gemini_enabled": bool(os.getenv("GEMINI_API_KEY", "").strip()),
     }
 
 
@@ -187,6 +204,81 @@ async def nearest_safe(
     lon: float = Query(..., description="Longitud origen WGS84"),
 ):
     return elev_engine.find_nearest_safe(lat, lon, ACOPIO_AND_AID_CENTERS)
+
+
+@app.get("/api/safe-route", tags=["Altimetría y Evacuación"], summary="Ruta vial OSRM a Zona Alta Segura segmentada por riesgo DEM y cortes activos")
+async def safe_route(
+    lat: float = Query(..., description="Latitud origen WGS84"),
+    lon: float = Query(..., description="Longitud origen WGS84"),
+    avoid: str = Query("", description="Puntos de corte opcionales 'lat,lon;lat,lon'"),
+):
+    live = await live_service.get_all()
+    det = elev_engine.detect_region(lat, lon)
+    live_level = live["live_levels_by_region"].get(det.id, live["puerto_formosa_live_m"]) if det else live["puerto_formosa_live_m"]
+
+    avoid_reports = []
+    if avoid:
+        for pair in avoid.split(";")[:30]:
+            parts = pair.split(",")
+            if len(parts) == 2:
+                try:
+                    avoid_reports.append({"lat": float(parts[0]), "lon": float(parts[1])})
+                except ValueError:
+                    pass
+    for rep in report_store.list_active(max_age_hours=72):
+        if rep.get("categoria") == "corte_camino":
+            avoid_reports.append({"lat": float(rep["lat"]), "lon": float(rep["lon"])})
+
+    return await compute_safe_road_route(
+        lat=lat,
+        lon=lon,
+        live_level=live_level,
+        elev_engine=elev_engine,
+        acopio_centers=ACOPIO_AND_AID_CENTERS,
+        avoid_reports=avoid_reports,
+    )
+
+
+@app.get("/api/places", tags=["Altimetría y Evacuación"], summary="Catálogo local de barrios RENABAP y accesos rápidos para autocompletado")
+async def get_places():
+    return {"places": list_known_places()}
+
+
+@app.get("/api/geocode", tags=["Altimetría y Evacuación"], summary="Búsqueda unificada de barrios (RENABAP 64 polígonos, accesos y Nominatim acotado)")
+async def geocode_place(q: str = Query(..., min_length=2, max_length=80, description="Nombre del barrio, calle o lugar")):
+    hit = await resolve_place_by_query(q, elev_engine)
+    if hit:
+        return {"found": True, **hit}
+    return {"found": False, "query": q.strip()}
+
+
+@app.post("/api/assistant", tags=["Emergencias y Reportes"], summary="Asistente cívico en español claro basado estrictamente en telemetría en vivo")
+async def civic_assistant(payload: AssistantQueryIn):
+    live = await live_service.get_all()
+    try:
+        return await ask_civic_assistant(
+            question=payload.question,
+            lat=payload.lat,
+            lon=payload.lon,
+            region=_norm_reg(payload.region),
+            live=live,
+            elev_engine=elev_engine,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.post("/api/reports/classify", tags=["Emergencias y Reportes"], summary="Clasificación y urgencia sugerida para reportes ciudadanos (texto o foto)")
+async def classify_report(payload: ClassifyReportIn):
+    try:
+        return await classify_citizen_report(
+            descripcion=payload.descripcion,
+            barrio=payload.barrio,
+            photo_base64=payload.photoBase64,
+            photo_mime_type=payload.photoMimeType,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
 
 
 @app.get("/api/profile", tags=["Altimetría y Evacuación"], summary="Perfil topográfico calibrado entre dos coordenadas (A → B)")
@@ -232,6 +324,19 @@ async def overlay_flood(
     q_lvl = round(level * 20.0) / 20.0
     png = elev_engine.render_flood_level_png(rid, q_lvl, mode)
     return Response(content=png, media_type="image/png", headers={"Cache-Control": "public, max-age=3600"})
+
+
+@app.get("/api/overlay/uncertainty.png", tags=["Mapas, Radar y GeoJSON"], summary="Capa PNG de franja de incertidumbre geodésica (±MAD IGN)")
+async def overlay_uncertainty(
+    region: str = Query("formosa", description="Región: formosa | clorinda | herradura"),
+    level: Optional[float] = Query(None, ge=4.0, le=14.0, description="Nivel de referencia opcional (m); usa nivel en vivo si se omite"),
+):
+    rid = _norm_reg(region)
+    live = await live_service.get_all()
+    lvl = level if level is not None else live["live_levels_by_region"].get(rid, live["puerto_formosa_live_m"])
+    q_lvl = round(lvl * 20.0) / 20.0
+    png = elev_engine.render_uncertainty_png(rid, q_lvl)
+    return Response(content=png, media_type="image/png", headers={"Cache-Control": "public, max-age=600"})
 
 
 @app.get("/api/flood-stats", tags=["Altimetría y Evacuación"], summary="Estadísticas de superficie inundable (km² y % dominio) para un nivel")
@@ -350,7 +455,7 @@ async def get_emergency_hub():
 async def scientific_audit():
     live = await live_service.get_all()
     return {
-        "version": "3.3.0",
+        "version": "3.4.3",
         "updated_at_art": live["updated_at_art"],
         "is_seed_cache": live["is_seed_cache"],
         "last_refresh_ms": live["last_refresh_ms"],
@@ -363,12 +468,17 @@ async def scientific_audit():
         "upstream_status": {
             "prefectura_naval_argentina": live["pna"]["live"],
             "ina_observed": live["ina"]["live_obs"],
+            "ina_sat2_4h_formosa": bool((live.get("puerto_formosa_sat2") or {}).get("live")),
+            "ina_sat2_4h_pilcomayo": bool((live.get("puerto_pilcomayo_sat2") or {}).get("live")),
             "ina_forecast_cal312": live["ina"]["live_forecast"],
             "open_meteo_weather": live["weather_flood"]["weather_live"],
             "copernicus_glofas": live["weather_flood"]["flood_live"],
             "sentinel1_stac": live["sentinel1"]["live"],
         },
+        "sat2_formosa": live.get("puerto_formosa_sat2"),
+        "sat2_pilcomayo": live.get("puerto_pilcomayo_sat2"),
         "calibration": elev_engine.calibration_audit,
+        "sentinel1": live["sentinel1"],
         "methodology": {
             "dem_source": "Copernicus DEM GLO-30 (TanDEM-X, 30 m)",
             "bare_earth_filter": "Morphological 10th-percentile ground envelope (5x5 window, +0.25 m cap) + local EGM2008->SRVN16 datum shift",
@@ -518,7 +628,7 @@ async def well_known_openapi():
 
 @app.get("/llms.txt", response_class=PlainTextResponse, include_in_schema=False)
 async def llms_txt():
-    return f"""# Alerta Hídrica Formosa — API Pública y Guía para Agentes de IA (v3.3.0)
+    return f"""# Alerta Hídrica Formosa — API Pública y Guía para Agentes de IA (v3.4.3)
 
 > Plataforma cívica y científica abierta para el seguimiento en tiempo real de la crecida del Río Paraguay en Formosa (Argentina).
 > Autor: Gabriel Oscar Casco <omegavirtualmachine@gmail.com> (Investigador Científico Independiente, Formosa, Argentina).
@@ -532,13 +642,17 @@ async def llms_txt():
 - `clorinda`: Clorinda y Puerto Pilcomayo. 8 PF IGN · cero escala = 52,36 m IGN · MAD = 0,228 m · RMSE = 0,398 m.
 - `herradura`: Herradura, Laguna Herradura, Banco Payaguá y Tatané. 3 PF IGN · cero escala = 47,30 m IGN · MAD = 0,139 m.
 
-## Endpoints Clave (GET públicos, CORS abierto, sin API key)
-- `{SITE_URL}/api/live/all`: Telemetría en vivo (PNA / INA SIyAH, serie observada 30 días, pronóstico INA cal 312 acoplado a lluvias Open-Meteo/MET Norway, GloFAS, Sentinel-1C STAC).
+## Endpoints Clave (CORS abierto, sin API key)
+- `{SITE_URL}/api/live/all`: Telemetría en vivo (INA SAT2 cada 4 hs + PNA / INA SIyAH, serie 30 días, pronóstico INA cal 312 acoplado a lluvias, GloFAS, Sentinel-1C STAC).
 - `{SITE_URL}/api/point?lat=-26.2525&lon=-58.2550`: Cota calibrada IGN, margen vs río hoy y récord 1983, detección SAR Sentinel-1C y barrio RENABAP.
+- `{SITE_URL}/api/safe-route?lat=-26.2665&lon=-58.2595`: Ruta vial OSRM a Zona Alta Segura segmentada por riesgo DEM y cortes activos.
 - `{SITE_URL}/api/nearest-safe?lat=-26.2665&lon=-58.2595`: Zona Alta Segura más cercana (distancia, rumbo, cota y link Google Maps).
+- `{SITE_URL}/api/geocode?q=12+de+octubre` y `{SITE_URL}/api/places`: Búsqueda unificada de 64 barrios RENABAP, accesos rápidos y Nominatim acotado a Formosa.
+- `{SITE_URL}/api/assistant` (POST) y `{SITE_URL}/api/reports/classify` (POST): Asistente cívico fundamentado en telemetría real y triaje de reportes.
+- `{SITE_URL}/api/overlay/uncertainty.png?region=formosa`: Franja RGBA de incertidumbre geodésica (±MAD IGN).
 - `{SITE_URL}/api/flood-stats?region=formosa&level=10.73&mode=connected`: Superficie inundable conectada al cauce (km² y % dominio) vs bolsones aislados (`mode=connected` o `mode=bathtub`).
 - `{SITE_URL}/api/barrios/ranking?region=formosa`: Ranking en vivo de barrios RENABAP expuestos (`formosa`, `clorinda`, `herradura`).
-- `{SITE_URL}/api/audit`: Auditoría científica en vivo (estado de los 6 sensores upstream y tabla completa de residuos vs Puntos Fijos IGN).
+- `{SITE_URL}/api/audit`: Auditoría científica en vivo (estado de sensores PNA/INA/SAT2/Clima/GloFAS/Sentinel-1C y residuos IGN).
 - `{SITE_URL}/api/stats`: Estadísticas de uso en vivo separando humanos vs bots (sin PII ni cookies).
 - `{SITE_URL}/api/emergency`: Teléfonos oficiales de emergencia 24 hs y centros físicos de acopio (esta plataforma nunca publica CBUs ni Alias bancarios).
 
@@ -606,6 +720,24 @@ async def sitemap_xml():
 @app.get("/favicon.ico", include_in_schema=False)
 async def favicon():
     return FileResponse(os.path.join(STATIC_DIR, "favicon.svg"), media_type="image/svg+xml")
+
+
+@app.get("/firebase-applet-config.json", include_in_schema=False)
+async def firebase_config():
+    return FileResponse(
+        os.path.join(BASE_DIR, "firebase-applet-config.json"),
+        media_type="application/json",
+        headers={"Cache-Control": "public, max-age=300"},
+    )
+
+
+@app.get("/sw.js", include_in_schema=False)
+async def service_worker():
+    return FileResponse(
+        os.path.join(STATIC_DIR, "sw.js"),
+        media_type="application/javascript",
+        headers={"Service-Worker-Allowed": "/", "Cache-Control": "no-cache"},
+    )
 
 
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")

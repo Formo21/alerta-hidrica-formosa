@@ -1,0 +1,276 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net — default deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core primitives
+    function incoming() {
+      return request.resource.data;
+    }
+    function existing() {
+      return resource.data;
+    }
+    function isSignedIn() {
+      return request.auth != null;
+    }
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+    function isAdmin() {
+      return isVerified() && (
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+        request.auth.token.email == 'chachoeltano@gmail.com'
+      );
+    }
+    function isValidFormosaCoord(lat, lon) {
+      return lat is number && lon is number &&
+        lat >= -27.1 && lat <= -24.5 &&
+        lon >= -60.5 && lon <= -57.2;
+    }
+
+    // Validation blueprints
+    function isValidReport(d) {
+      return d.authorId is string && d.authorId.size() >= 1 && d.authorId.size() <= 128 && d.authorId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        d.authorName is string && d.authorName.size() >= 1 && d.authorName.size() <= 80 &&
+        isValidFormosaCoord(d.lat, d.lon) &&
+        d.region in ['formosa', 'clorinda', 'herradura'] &&
+        d.categoria in ['agua_calle', 'corte_camino', 'filtracion_defensa', 'necesita_asistencia', 'acopio_activo'] &&
+        d.barrio is string && d.barrio.size() >= 2 && d.barrio.size() <= 80 &&
+        d.descripcion is string && d.descripcion.size() >= 6 && d.descripcion.size() <= 320 &&
+        d.contacto is string && d.contacto.size() <= 60 &&
+        d.photoDataUrl is string && d.photoDataUrl.size() <= 95000 &&
+        d.urgency in ['baja', 'media', 'alta', 'critica'] &&
+        d.status in ['active', 'resolved'] &&
+        d.verificadoOficial is bool &&
+        d.confirmCount is int && d.confirmCount >= 0 && d.confirmCount <= 100000 &&
+        d.clearCount is int && d.clearCount >= 0 && d.clearCount <= 100000 &&
+        d.createdAt is timestamp &&
+        d.updatedAt is timestamp;
+    }
+
+    function isValidVote(d, uid) {
+      return d.keys().hasAll(['userId', 'vote', 'createdAt']) &&
+        d.keys().hasOnly(['userId', 'vote', 'createdAt']) &&
+        d.userId is string && d.userId == uid && d.userId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        d.vote in ['confirm', 'clear'] &&
+        d.createdAt == request.time;
+    }
+
+    function isValidSavedLocation(d, uid) {
+      return d.ownerId is string && d.ownerId == uid && d.ownerId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        d.name is string && d.name.size() >= 2 && d.name.size() <= 80 &&
+        d.region in ['formosa', 'clorinda', 'herradura'] &&
+        isValidFormosaCoord(d.lat, d.lon) &&
+        d.cotaEscalaM is number && d.cotaEscalaM >= 0 && d.cotaEscalaM <= 120 &&
+        d.alertThresholdM is number && d.alertThresholdM >= 4 && d.alertThresholdM <= 14 &&
+        d.notifyRainMm is number && d.notifyRainMm >= 0 && d.notifyRainMm <= 300 &&
+        d.createdAt is timestamp &&
+        d.updatedAt is timestamp;
+    }
+
+    function isValidUserPrivate(d, uid) {
+      return d.ownerId is string && d.ownerId == uid && d.ownerId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        d.email is string && d.email.size() >= 3 && d.email.size() <= 160 &&
+        d.displayName is string && d.displayName.size() <= 80 &&
+        d.alertsEnabled is bool &&
+        d.updatedAt is timestamp;
+    }
+
+    function isValidShelter(d) {
+      return d.nombre is string && d.nombre.size() >= 2 && d.nombre.size() <= 120 &&
+        d.direccion is string && d.direccion.size() >= 2 && d.direccion.size() <= 180 &&
+        d.region in ['formosa', 'clorinda', 'herradura'] &&
+        d.status in ['open', 'near_full', 'full', 'closed'] &&
+        d.occupancyPct is int && d.occupancyPct >= 0 && d.occupancyPct <= 100 &&
+        d.ambulanceAccess is bool &&
+        d.notes is string && d.notes.size() <= 240 &&
+        d.updatedAt is timestamp;
+    }
+
+    // Admins registry (read own status only, server/console managed)
+    match /admins/{adminId} {
+      allow get: if isValidId(adminId) && isOwner(adminId);
+      allow list, write: if false;
+    }
+
+    // Publicly readable flood reports (no PII)
+    match /reports/{reportId} {
+      allow get: if isValidId(reportId);
+      allow list: if resource.data.status in ['active', 'resolved'];
+
+      allow create: if isVerified() &&
+        isValidId(reportId) &&
+        incoming().keys().hasAll([
+          'authorId', 'authorName', 'lat', 'lon', 'region', 'categoria',
+          'barrio', 'descripcion', 'contacto', 'photoDataUrl', 'urgency',
+          'status', 'verificadoOficial', 'confirmCount', 'clearCount',
+          'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'authorId', 'authorName', 'lat', 'lon', 'region', 'categoria',
+          'barrio', 'descripcion', 'contacto', 'photoDataUrl', 'urgency',
+          'status', 'verificadoOficial', 'confirmCount', 'clearCount',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidReport(incoming()) &&
+        incoming().authorId == request.auth.uid &&
+        incoming().status == 'active' &&
+        incoming().verificadoOficial == false &&
+        incoming().confirmCount == 0 &&
+        incoming().clearCount == 0 &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerified() &&
+        isValidId(reportId) &&
+        isValidReport(incoming()) &&
+        incoming().authorId == existing().authorId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            existing().status == 'active' &&
+            existing().authorId == request.auth.uid &&
+            incoming().verificadoOficial == existing().verificadoOficial &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['barrio', 'descripcion', 'contacto', 'status', 'updatedAt'])
+          ) ||
+          (
+            existing().status == 'active' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['confirmCount', 'clearCount', 'updatedAt']) &&
+            !exists(/databases/$(database)/documents/reports/$(reportId)/votes/$(request.auth.uid)) &&
+            existsAfter(/databases/$(database)/documents/reports/$(reportId)/votes/$(request.auth.uid)) &&
+            (
+              (
+                incoming().confirmCount == existing().confirmCount + 1 &&
+                incoming().clearCount == existing().clearCount &&
+                getAfter(/databases/$(database)/documents/reports/$(reportId)/votes/$(request.auth.uid)).data.vote == 'confirm'
+              ) ||
+              (
+                incoming().clearCount == existing().clearCount + 1 &&
+                incoming().confirmCount == existing().confirmCount &&
+                getAfter(/databases/$(database)/documents/reports/$(reportId)/votes/$(request.auth.uid)).data.vote == 'clear'
+              )
+            )
+          )
+        );
+
+      allow delete: if isVerified() &&
+        isValidId(reportId) &&
+        (existing().authorId == request.auth.uid || isAdmin());
+
+      // One-per-user votes subcollection (Master Gate + Active-Only + Atomicity Guarantee)
+      match /votes/{voteUid} {
+        allow get: if isValidId(reportId) && isValidId(voteUid) && isOwner(voteUid);
+        allow list: if false;
+        allow create: if isVerified() &&
+          isValidId(reportId) &&
+          isValidId(voteUid) &&
+          voteUid == request.auth.uid &&
+          exists(/databases/$(database)/documents/reports/$(reportId)) &&
+          get(/databases/$(database)/documents/reports/$(reportId)).data.status == 'active' &&
+          isValidVote(incoming(), voteUid);
+        allow update, delete: if false;
+      }
+    }
+
+    // Owner-only saved houses and alert preferences
+    match /users/{userId}/savedLocations/{locId} {
+      allow get: if isValidId(userId) && isValidId(locId) && isOwner(userId);
+      allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+
+      allow create: if isVerified() &&
+        isValidId(userId) &&
+        isValidId(locId) &&
+        isOwner(userId) &&
+        incoming().keys().hasAll([
+          'ownerId', 'name', 'region', 'lat', 'lon', 'cotaEscalaM',
+          'alertThresholdM', 'notifyRainMm', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'ownerId', 'name', 'region', 'lat', 'lon', 'cotaEscalaM',
+          'alertThresholdM', 'notifyRainMm', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidSavedLocation(incoming(), userId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerified() &&
+        isValidId(userId) &&
+        isValidId(locId) &&
+        isOwner(userId) &&
+        isValidSavedLocation(incoming(), userId) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'alertThresholdM', 'notifyRainMm', 'cotaEscalaM', 'updatedAt']);
+
+      allow delete: if isValidId(userId) && isValidId(locId) && isOwner(userId);
+    }
+
+    // Split-collection PII isolation
+    match /users/{userId}/private/{docId} {
+      allow get: if isValidId(userId) && isValidId(docId) && isOwner(userId);
+      allow list: if false;
+
+      allow create: if isVerified() &&
+        isValidId(userId) &&
+        isValidId(docId) &&
+        isOwner(userId) &&
+        incoming().keys().hasAll(['ownerId', 'email', 'displayName', 'alertsEnabled', 'updatedAt']) &&
+        incoming().keys().hasOnly(['ownerId', 'email', 'displayName', 'alertsEnabled', 'updatedAt']) &&
+        isValidUserPrivate(incoming(), userId) &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerified() &&
+        isValidId(userId) &&
+        isValidId(docId) &&
+        isOwner(userId) &&
+        isValidUserPrivate(incoming(), userId) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['email', 'displayName', 'alertsEnabled', 'updatedAt']);
+
+      allow delete: if isValidId(userId) && isValidId(docId) && isOwner(userId);
+    }
+
+    // Publicly readable evacuation shelters, admin-only writes
+    match /shelters/{shelterId} {
+      allow get: if isValidId(shelterId);
+      allow list: if resource.data.status in ['open', 'near_full', 'full', 'closed'];
+
+      allow create: if isAdmin() &&
+        isValidId(shelterId) &&
+        incoming().keys().hasAll([
+          'nombre', 'direccion', 'region', 'status', 'occupancyPct',
+          'ambulanceAccess', 'notes', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'nombre', 'direccion', 'region', 'status', 'occupancyPct',
+          'ambulanceAccess', 'notes', 'updatedAt'
+        ]) &&
+        isValidShelter(incoming()) &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isAdmin() &&
+        isValidId(shelterId) &&
+        isValidShelter(incoming()) &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'nombre', 'direccion', 'region', 'status', 'occupancyPct',
+          'ambulanceAccess', 'notes', 'updatedAt'
+        ]);
+
+      allow delete: if isAdmin() && isValidId(shelterId);
+    }
+  }
+}

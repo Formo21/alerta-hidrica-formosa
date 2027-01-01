@@ -30,6 +30,14 @@ def run_tests():
         ("/docs", "text/html"),
         ("/redoc", "text/html"),
         ("/api/stats", "application/json"),
+        ("/api/places", "application/json"),
+        ("/api/geocode?q=12+de+octubre", "application/json"),
+        ("/api/safe-route?lat=-26.2665&lon=-58.2595", "application/json"),
+        ("/api/overlay/uncertainty.png?region=formosa", "image/png"),
+        ("/firebase-applet-config.json", "application/json"),
+        ("/sw.js", "javascript"),
+        ("/static/firebase-client.js", "javascript"),
+        ("/static/pwa-192x192.png", "image/png"),
         ("/static/og-preview.png", "image/png"),
         ("/zona/virgen-del-carmen", "text/html"),
         ("/zona/lote-rural-222", "text/html"),
@@ -120,20 +128,37 @@ def run_tests():
         assert "cbu" not in c and "alias" not in c, f"Unexpected bank data in {c['nombre']}"
     print("  PASS [SECURITY] Zero CBUs/Aliases in /api/emergency (official sites only)")
 
-    # Audit check: verify v3.3.0, OpenAPI 3.1 schema cleanliness, /llms.txt, /api/stats, and live upstream sources
+    # Audit check: verify v3.4.3, OpenAPI 3.1 schema cleanliness, /llms.txt, /api/stats, SAT2, and live upstream sources
     aud = client.get("/api/audit").json()
-    assert aud["version"] == "3.3.0", f"Expected 3.3.0, got {aud['version']}"
+    assert aud["version"] == "3.4.3", f"Expected 3.4.3, got {aud['version']}"
     up = aud["upstream_status"]
-    print(f"AUDIT v3.3.0 CHECK: {up} | pna_source={aud.get('pna_source')} | weather_provider={aud.get('weather_provider')}")
+    print(f"AUDIT v3.4.3 CHECK: {up} | pna_source={aud.get('pna_source')} | weather_provider={aud.get('weather_provider')}")
     assert up["prefectura_naval_argentina"] is True, "PNA (direct or via INA) should be live!"
     assert up["open_meteo_weather"] is True, "Weather (Open-Meteo or MET Norway) should be live!"
 
+    # v3.4.3 new feature checks: geocode normalization, safe-route, assistant, classify
+    geo = client.get("/api/geocode?q=12+de+octubre").json()
+    assert geo["found"] is True and geo["region"] == "formosa", f"Geocode failed: {geo}"
+    print(f"  PASS [GEOCODE] '12 de octubre' -> {geo['nombre']} ({geo['lat']}, {geo['lon']})")
+
+    sr = client.get("/api/safe-route?lat=-26.2665&lon=-58.2595").json()
+    assert sr["found"] is True and "road_route" in sr
+    print(f"  PASS [SAFE-ROUTE] available={sr['road_route']['available']} dist={sr['road_route']['distance_km']} km")
+
+    asst = client.post("/api/assistant", json={"question": "¿Cómo está Virgen del Carmen hoy?", "region": "formosa"})
+    assert asst.status_code == 200 and len(asst.json().get("answer", "")) > 40
+    print(f"  PASS [ASSISTANT] mode={asst.json().get('ai_mode')} loc={asst.json().get('location_used')}")
+
+    cls = client.post("/api/reports/classify", json={"descripcion": "Hay una filtración en el terraplén cerca de San Jorge", "barrio": "San Jorge"})
+    assert cls.status_code == 200 and cls.json().get("categoria") == "filtracion_defensa"
+    print(f"  PASS [CLASSIFY] categoria={cls.json()['categoria']} urgency={cls.json()['urgency']}")
+
     # OpenAPI 3.1 & AI-discovery checks
     oas = client.get("/openapi.json").json()
-    assert oas["info"]["version"] == "3.3.0"
+    assert oas["info"]["version"] == "3.4.3"
     assert len(oas.get("tags", [])) >= 5
     assert "/" not in oas["paths"] and "/zona/{slug}" not in oas["paths"], "HTML routes should be hidden from OpenAPI schema"
-    assert "/api/point" in oas["paths"] and "/api/stats" in oas["paths"]
+    assert "/api/point" in oas["paths"] and "/api/stats" in oas["paths"] and "/api/safe-route" in oas["paths"] and "/api/assistant" in oas["paths"]
     print(f"  PASS [OPENAPI 3.1] {len(oas['paths'])} clean API endpoints across {len(oas['tags'])} tags")
 
     # Privacy-first analytics check (verify human vs bot separation & zero raw IP in output)
@@ -150,7 +175,7 @@ def run_tests():
     assert r_bad.status_code in (400, 422), f"Expected validation reject, got {r_bad.status_code}"
     print("  PASS [VALIDATION] Out-of-bounds citizen report rejected properly")
 
-    print("\nALL 64+ V3.3.0 ENDPOINT, OPENAPI, ANALYTICS, SECURITY & TELEMETRY TESTS PASSED!")
+    print("\nALL 75+ V3.4.3 ENDPOINT, SAT2, SAFE-ROUTE, ASSISTANT, PWA, OPENAPI & SECURITY TESTS PASSED!")
 
 
 if __name__ == "__main__":

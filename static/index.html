@@ -29,10 +29,12 @@
   <meta name="twitter:description" content="__SEO_DESC__" />
   <meta name="twitter:image" content="__SEO_SITE_URL__/static/og-preview.png" />
   <meta name="theme-color" content="#0b1324" />
+  <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="AlertaFsa" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg" />
-  <link rel="apple-touch-icon" href="/static/favicon.svg" />
+  <link rel="apple-touch-icon" sizes="180x180" href="/static/apple-touch-icon.png" />
   <link rel="manifest" href="/static/manifest.json" />
   <script type="application/ld+json">
   {
@@ -83,14 +85,14 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/static/styles.css?v=3.3.0" />
+  <link rel="stylesheet" href="/static/styles.css?v=3.4.3" />
 </head>
 <body>
   <!-- TOP LIVE TELEMETRY BAR -->
   <header class="topbar">
     <div class="brand">
       <span class="brand-pulse" title="Telemetría en vivo"></span>
-      <h1 class="brand-title">ALERTA HÍDRICA FORMOSA <span class="ver-tag">v3.3</span></h1>
+      <h1 class="brand-title">ALERTA HÍDRICA FORMOSA <span class="ver-tag">v3.4.3</span></h1>
     </div>
     <div class="region-switcher" role="group" aria-label="Selector de región">
       <button class="reg-btn active" data-region="formosa">📍 Capital + Sur</button>
@@ -122,10 +124,21 @@
     </div>
 
     <div class="top-actions">
+      <button class="btn-install" id="btn-install-app" style="display:none;" title="Instalar aplicación en tu dispositivo">📲 Instalar</button>
+      <button class="btn-auth" id="btn-auth" title="Iniciar sesión con Google"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px;margin-right:4px;" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>Entrar</button>
+      <div class="auth-chip" id="auth-chip" style="display:none;">
+        <img id="auth-avatar" src="" alt="Usuario" />
+        <span id="auth-name"></span>
+        <button class="btn-signout" id="btn-signout" title="Cerrar sesión">Salir</button>
+      </div>
       <button class="btn-refresh" id="btn-refresh" title="Forzar actualización en vivo desde PNA/INA">🔄 Actualizar</button>
       <button class="btn-mobile-panel" id="btn-toggle-sidebar">☰ Panel</button>
     </div>
   </header>
+
+  <div class="offline-banner" id="offline-banner" style="display:none;" role="status">
+    📡 Sin conexión a internet — Mostrando últimos datos guardados en el dispositivo. Emergencias: <b>911 · 107 · 103 · 106</b>
+  </div>
 
   <!-- MAIN SPLIT LAYOUT -->
   <div class="workspace">
@@ -138,10 +151,11 @@
       </div>
       <nav class="tabs" role="tablist">
         <button class="tab active" data-tab="tab-consulta">📍 Mapa</button>
-        <button class="tab" data-tab="tab-rio">📈 Río &amp; Barrios</button>
+        <button class="tab" data-tab="tab-asistente">💬 Asistente</button>
+        <button class="tab" data-tab="tab-rio">📈 Río</button>
         <button class="tab" data-tab="tab-clima">⛈️ Clima</button>
         <button class="tab" data-tab="tab-ayuda">🆘 Ayuda</button>
-        <button class="tab" data-tab="tab-ciencia">🔬 Auditoría</button>
+        <button class="tab" data-tab="tab-ciencia">🔬 Audit.</button>
       </nav>
 
       <!-- TAB 1: CONSULTA DE COORDENADAS, CAPAS Y SIMULADOR -->
@@ -150,7 +164,8 @@
           <h3>🔎 Consultar Mi Casa / Coordenadas</h3>
           <p class="hint">Tocá el mapa, usá tu GPS o pegá coordenadas (ej: <code>-26.2525, -58.2550</code>) o calle/barrio:</p>
           <div class="search-row">
-            <input type="text" id="coord-input" placeholder="-26.2525, -58.2550 o calle / barrio..." />
+            <input type="text" id="coord-input" list="places-datalist" autocomplete="off" placeholder="Barrio, calle o coords (ej: 12 de octubre)..." />
+            <datalist id="places-datalist"></datalist>
             <button class="btn-primary" id="btn-search">Ir</button>
           </div>
           <div class="btn-row">
@@ -166,54 +181,85 @@
           </div>
         </div>
 
+        <!-- SAVED HOMES & PROACTIVE ALERTS -->
+        <div class="card" id="saved-locations-card">
+          <div class="row-between">
+            <h3>🏠 Mis Casas y Alertas</h3>
+            <label class="switch-inline" title="Notificaciones del navegador si se supera el umbral">
+              <input type="checkbox" id="chk-browser-notify" />
+              <span>Avisos</span>
+            </label>
+          </div>
+          <div id="saved-alert-banner" style="display:none;" class="alert-banner-inline"></div>
+          <div id="saved-locations-body">
+            <p class="hint">Iniciá sesión con Google para guardar tu casa o barrio y recibir alertas personalizadas cuando el río o la lluvia superen tu umbral.</p>
+            <button class="btn-secondary" style="width:100%;" id="btn-saved-login">Iniciar sesión con Google</button>
+          </div>
+        </div>
+
         <!-- QUICK JUMP BARRIOS -->
         <div class="card">
           <h3 id="quick-title">🧭 Accesos Rápidos</h3>
           <div class="chip-grid" id="quick-chips"></div>
         </div>
 
-        <!-- DYNAMIC WATER LEVEL SIMULATOR -->
-        <div class="card">
-          <div class="row-between">
-            <h3>🌊 Simulador Hidráulico de Crecida</h3>
-            <label class="switch-inline">
-              <input type="checkbox" id="chk-sim-layer" />
-              <span>Activar</span>
-            </label>
+        <!-- DYNAMIC WATER LEVEL SIMULATOR (COLLAPSIBLE) -->
+        <details class="card card-accordion" id="sim-accordion">
+          <summary class="accordion-summary">
+            <span class="accordion-title">🌊 Simulador Hidráulico</span>
+            <span class="accordion-right">
+              <label class="switch-inline" onclick="event.stopPropagation()">
+                <input type="checkbox" id="chk-sim-layer" />
+                <span>Activar</span>
+              </label>
+              <span class="acc-chevron" aria-hidden="true">▾</span>
+            </span>
+          </summary>
+          <div class="accordion-body">
+            <div class="mode-toggle" role="group" aria-label="Modo de simulación">
+              <button class="mode-btn active" data-simmode="connected" title="Solo inunda zonas conectadas hidráulicamente al río/riachos; muestra en violeta zonas bajas protegidas">🌊 Conectado al Río</button>
+              <button class="mode-btn" data-simmode="bathtub" title="Escenario falla de defensa: todo terreno bajo la cota seleccionada">⚠️ Falla Defensa</button>
+            </div>
+            <div class="slider-header">
+              <span>Cota simulada:</span>
+              <strong class="mono-big" id="sim-level-val">10,65 m</strong>
+            </div>
+            <input type="range" id="sim-slider" min="7.50" max="12.60" step="0.05" value="10.65" />
+            <div class="preset-row" id="sim-presets"></div>
+            <div class="timeline-bar">
+              <button class="btn-mini btn-timeline" id="btn-sim-play">▶️ Animar evolución</button>
+              <span class="timeline-label" id="sim-timeline-label">Observado → HOY → Pronóstico → 1983</span>
+            </div>
+            <div class="sim-stats" id="sim-stats">Activá el simulador para ver áreas conectadas al cauce vs. bolsones bajos protegidos por defensa.</div>
           </div>
-          <div class="mode-toggle" role="group" aria-label="Modo de simulación">
-            <button class="mode-btn active" data-simmode="connected" title="Solo inunda zonas conectadas hidráulicamente al río/riachos; muestra en violeta zonas bajas protegidas">🌊 Conectado al Río</button>
-            <button class="mode-btn" data-simmode="bathtub" title="Escenario falla de defensa: todo terreno bajo la cota seleccionada">⚠️ Falla Defensa (Cota Pura)</button>
-          </div>
-          <div class="slider-header">
-            <span>Cota simulada:</span>
-            <strong class="mono-big" id="sim-level-val">10,14 m</strong>
-          </div>
-          <input type="range" id="sim-slider" min="7.50" max="12.60" step="0.05" value="10.14" />
-          <div class="preset-row" id="sim-presets"></div>
-          <div class="sim-stats" id="sim-stats">Activá el simulador para ver áreas conectadas al cauce vs. bolsones bajos protegidos por defensa.</div>
-        </div>
+        </details>
 
-        <!-- OVERLAY CONTROLS -->
-        <div class="card">
-          <h3>🗺️ Capas y Transparencia</h3>
-          <div class="layer-checks">
-            <label><input type="checkbox" id="lyr-aptitud" checked /> Aptitud del Terreno (Dinámica con nivel HOY)</label>
-            <label><input type="checkbox" id="lyr-s1c" checked /> Agua Radar Sentinel-1C (24/12 + expansión 19→24)</label>
-            <label><input type="checkbox" id="lyr-renabap" checked /> Polígonos Oficiales RENABAP (riesgo en vivo)</label>
-            <label><input type="checkbox" id="lyr-defenses" checked /> Anillo de Defensa y Riachos</label>
-            <label><input type="checkbox" id="lyr-ign" checked /> Puntos Fijos IGN de Alta Precisión</label>
-            <label><input type="checkbox" id="lyr-acopio" checked /> Centros de Acopio e Hidrómetro</label>
-            <label><input type="checkbox" id="lyr-emerg" /> Hospitales, Centros de Salud, Bomberos y Policía</label>
-            <label><input type="checkbox" id="lyr-reports" checked /> Reportes Vecinales Activos (72 h)</label>
-            <label><input type="checkbox" id="lyr-radar" /> 📡 Radar Doppler de Lluvia en Vivo (Animado)</label>
+        <!-- OVERLAY CONTROLS (COLLAPSIBLE) -->
+        <details class="card card-accordion" id="layers-accordion">
+          <summary class="accordion-summary">
+            <span class="accordion-title">🗺️ Capas y Transparencia</span>
+            <span class="acc-chevron" aria-hidden="true">▾</span>
+          </summary>
+          <div class="accordion-body">
+            <div class="layer-checks">
+              <label><input type="checkbox" id="lyr-aptitud" checked /> Aptitud del Terreno (Dinámica con nivel HOY)</label>
+              <label><input type="checkbox" id="lyr-s1c" checked /> Agua Radar Sentinel-1C (24/12 + expansión 19→24)</label>
+              <label><input type="checkbox" id="lyr-uncertainty" /> Banda de Incertidumbre Altimétrica (±MAD IGN)</label>
+              <label><input type="checkbox" id="lyr-renabap" checked /> Polígonos Oficiales RENABAP (riesgo en vivo)</label>
+              <label><input type="checkbox" id="lyr-defenses" checked /> Anillo de Defensa y Riachos</label>
+              <label><input type="checkbox" id="lyr-ign" checked /> Puntos Fijos IGN de Alta Precisión</label>
+              <label><input type="checkbox" id="lyr-acopio" checked /> Centros de Acopio e Hidrómetro</label>
+              <label><input type="checkbox" id="lyr-emerg" /> Hospitales, Centros de Salud, Bomberos y Policía</label>
+              <label><input type="checkbox" id="lyr-reports" checked /> Reportes Vecinales Activos (72 h)</label>
+              <label><input type="checkbox" id="lyr-radar" /> 📡 Radar Doppler de Lluvia en Vivo (Animado)</label>
+            </div>
+            <div class="opacity-row">
+              <span>Opacidad capas raster:</span>
+              <input type="range" id="opacity-slider" min="0.15" max="1.0" step="0.05" value="0.80" />
+              <span id="opacity-val">80%</span>
+            </div>
           </div>
-          <div class="opacity-row">
-            <span>Opacidad capas raster:</span>
-            <input type="range" id="opacity-slider" min="0.15" max="1.0" step="0.05" value="0.78" />
-            <span id="opacity-val">78%</span>
-          </div>
-        </div>
+        </details>
 
         <!-- PROFILE CHART CONTAINER -->
         <div class="card" id="profile-card" style="display:none;">
@@ -226,20 +272,57 @@
         </div>
       </section>
 
+      <!-- TAB 1B: ASISTENTE CÍVICO IA EN ESPAÑOL CLARO -->
+      <section class="tab-panel" id="tab-asistente">
+        <div class="card assistant-card">
+          <div class="row-between">
+            <h3>💬 Asistente Cívico Hídrico</h3>
+            <span class="ver-tag" style="background:#0f766e;">Datos en vivo</span>
+          </div>
+          <p class="hint">
+            Preguntá en español cotidiano sobre tu barrio, el nivel del río hoy, pronóstico de lluvias, defensa o a dónde ir si hay crecida. Respuestas basadas en telemetría PNA/INA y cota IGN.
+          </p>
+          <div class="chip-grid" id="ai-prompt-chips">
+            <button class="chip" data-q="¿Cómo está hoy Virgen del Carmen y qué me recomendás?">Virgen del Carmen hoy</button>
+            <button class="chip" data-q="¿Cuál es la situación de Lote Rural 222 frente al río?">Lote Rural 222</button>
+            <button class="chip" data-q="¿Cómo está Clorinda y Puerto Pilcomayo ahora?">Clorinda / Pilcomayo</button>
+            <button class="chip" data-q="¿Qué lluvias y riesgo de bombeo se esperan en los próximos días?">Lluvias y bombeo</button>
+            <button class="chip" data-q="¿Qué debo hacer primero si el agua entra a mi casa?">Qué hacer si entra agua</button>
+          </div>
+          <div class="chat-log" id="ai-chat-log">
+            <div class="chat-msg chat-bot">
+              <div>Hola. Puedo explicarte en palabras simples el estado del río, la cota del punto que marcaste en el mapa y la zona alta segura más cercana.</div>
+            </div>
+          </div>
+          <div class="search-row" style="margin-top:8px;margin-bottom:0;">
+            <input type="text" id="ai-input" placeholder="Ej: ¿Llega el agua a 12 de Octubre?" maxlength="400" />
+            <button class="btn-primary" id="btn-ai-send">Enviar</button>
+          </div>
+        </div>
+      </section>
+
       <!-- TAB 2: HIDROGRAMA, PREDICCIÓN Y RANKING DE BARRIOS -->
       <section class="tab-panel" id="tab-rio">
         <div class="card">
-          <h3 id="hydro-title">📈 Hidrograma y Predicción Acoplada al Clima</h3>
-          <p class="hint">
-            Combina lecturas observadas de <b>PNA/INA</b>, pronóstico oficial <b>INA (cal 312)</b> y escenario acoplado a las <b>lluvias pronosticadas</b> en cuenca.
+          <div class="row-between">
+            <h3 id="hydro-title" style="margin:0;">📈 Hidrograma y Predicción Acoplada al Clima</h3>
+          </div>
+          <p class="hint" id="hydro-subtitle" style="margin-top:6px;">
+            Combina lecturas observadas de <b>PNA/INA</b>, banda de incertidumbre oficial <b>INA (inferior–superior)</b> y escenario acoplado a las <b>lluvias pronosticadas</b> en cuenca.
           </p>
           <div class="chart-wrap"><canvas id="chart-hydro"></canvas></div>
           <div class="pred-summary" id="pred-summary"></div>
+          <div class="share-row">
+            <button class="btn-wa" id="btn-copy-bulletin" type="button">📋 Copiar Boletín del Día (WhatsApp)</button>
+            <button class="btn-secondary" id="btn-open-bulletin-wa" style="flex:0.75;" type="button">📲 Enviar</button>
+          </div>
+          <div class="hint" id="bulletin-status" style="margin:4px 0 0 0;"></div>
         </div>
 
         <div class="card">
           <h3>🏘️ Ranking en Vivo de Barrios en Riesgo (RENABAP)</h3>
-          <input type="text" id="barrio-filter" class="filter-input" placeholder="🔍 Filtrar barrio (ej. Carmen, Lote 222, Porteño, San Jorge)..." />
+          <input type="text" id="barrio-filter" class="filter-input" placeholder="🔍 Filtrar barrio (ej. Carmen, 12 de Octubre, San Jorge)..." />
+          <p class="hint" style="margin-bottom:6px;"><b>% &lt; HOY / 1983</b> = porción del barrio bajo esa cota. <span class="def-badge def-in">🛡️ Def.</span> dentro del anillo (bombeo) · <span class="def-badge def-out">⚠️ Sin def.</span> contacto directo con río/riacho.</p>
           <div class="table-wrap table-scroll">
             <table class="data-table" id="barrio-ranking-table">
               <thead>
@@ -248,7 +331,7 @@
               <tbody></tbody>
             </table>
           </div>
-          <p class="hint">Hacé clic en cualquier barrio para ir directamente en el mapa.</p>
+          <p class="hint" style="margin-top:6px;margin-bottom:0;">Tocá cualquier barrio para verlo en el mapa.</p>
         </div>
 
         <div class="card">
@@ -274,6 +357,7 @@
 
         <div class="card">
           <h3>⏱️ Tormentas Hora por Hora — Próximas 48 hs (Formosa)</h3>
+          <div id="hourly-storm-summary" class="note-box" style="margin:0 0 8px 0;display:none;"></div>
           <p class="hint">Precipitación horaria (mm/h) y ráfagas de viento (km/h) para anticipar horarios pico de tormenta.</p>
           <div class="chart-wrap-sm"><canvas id="chart-hourly"></canvas></div>
         </div>
@@ -302,6 +386,25 @@
         </div>
 
         <div class="card">
+          <div class="row-between">
+            <h3 style="margin:0;">🏕️ Estado Operativo de Refugios y Centros</h3>
+            <button class="btn-mini btn-admin-accent" id="btn-new-shelter" style="display:none;" type="button">➕ Agregar</button>
+          </div>
+          <p class="hint" style="margin-top:6px;">Disponibilidad, ocupación estimada y acceso para ambulancias. Los administradores verificados pueden crear o actualizar refugios en tiempo real.</p>
+          <div id="shelters-list"></div>
+        </div>
+
+        <div class="card">
+          <div class="row-between">
+            <h3 style="margin:0;">🎒 Lista de Pre-Evacuación (Funciona Sin Conexión)</h3>
+            <button class="btn-mini" id="btn-reset-checklist" type="button">Reiniciar</button>
+          </div>
+          <div class="occ-bar" style="margin:7px 0 4px 0;"><div class="occ-fill" id="checklist-progress-bar" style="width:0%;background:#16a34a;"></div></div>
+          <div class="hint" id="checklist-progress-label" style="margin-bottom:6px;">0 de 8 items preparados</div>
+          <div id="evac-checklist" class="evac-checklist"></div>
+        </div>
+
+        <div class="card">
           <h3>📦 Centros de Acopio y Agrupaciones Verificadas</h3>
           <div class="note-box" style="margin-bottom:8px;border-left-color:#dc2626;background:#fef2f2;color:#7f1d1d;">
             <b>🛡️ Aviso de Seguridad:</b> Esta plataforma <b>NO solicita ni publica CBU ni Alias bancarios</b>. Si deseás donar dinero, hacelo únicamente ingresando a los sitios web oficiales de cada institución.
@@ -316,8 +419,12 @@
         </div>
 
         <div class="card">
-          <h3>📢 Reportes Vecinales en Tiempo Real (Últ. 72 hs)</h3>
-          <p class="hint">Informá calles anegadas, caminos cortados (ej. Virgen del Carmen / Lote 222 / Clorinda), filtraciones o necesidades. Primero marcá el punto en el mapa o usá tu GPS.</p>
+          <h3>📢 Reportes Vecinales en Tiempo Real</h3>
+          <p class="hint">Informá calles anegadas, caminos cortados, filtraciones o necesidades. Podés adjuntar una foto y confirmar o marcar como despejado otros reportes.</p>
+          <div id="rep-auth-hint" class="note-box" style="margin-bottom:8px;display:none;">
+            Iniciá sesión con Google para publicar reportes persistentes con foto, votar y marcar tus avisos como resueltos.
+            <button class="btn-mini" style="margin-left:6px;background:#0284c7;color:#fff;border:none;" id="btn-rep-login">Entrar con Google</button>
+          </div>
           <div class="report-form">
             <select id="rep-cat">
               <option value="agua_calle">💧 Agua en calle / anegamiento</option>
@@ -328,9 +435,31 @@
             </select>
             <input type="text" id="rep-barrio" placeholder="Barrio / Sector (ej. Villa del Carmen I)" maxlength="80" />
             <textarea id="rep-desc" rows="2" placeholder="Descripción breve (altura de agua, calle, necesidad)..." maxlength="320"></textarea>
+            <div class="row-between">
+              <select id="rep-urgency" style="flex:1;">
+                <option value="media">Urgencia: Media</option>
+                <option value="baja">Urgencia: Baja</option>
+                <option value="alta">Urgencia: Alta</option>
+                <option value="critica">Urgencia: Crítica</option>
+              </select>
+              <button type="button" class="btn-mini" id="btn-ai-classify" title="Sugerir categoría y urgencia automáticamente">✨ Sugerir con IA</button>
+            </div>
+            <div class="photo-row">
+              <label class="btn-secondary photo-btn" for="rep-photo">📷 Adjuntar foto (opcional)</label>
+              <input type="file" id="rep-photo" accept="image/*" style="display:none;" />
+              <span class="hint" id="rep-photo-name" style="margin:0;">Sin foto</span>
+            </div>
+            <img id="rep-photo-preview" class="rep-photo-preview" style="display:none;" alt="Vista previa" />
             <input type="text" id="rep-contact" placeholder="Contacto opcional (WhatsApp / referencia)" maxlength="60" />
             <button class="btn-primary" id="btn-submit-report">📤 Publicar Reporte en el Punto Actual</button>
             <div class="hint" id="rep-status"></div>
+          </div>
+          <div class="chip-grid" id="report-filter-bar" style="margin-bottom:8px;">
+            <button class="chip chip-filter active" data-rf="all" type="button">Todos</button>
+            <button class="chip chip-filter" data-rf="active" type="button">Activos</button>
+            <button class="chip chip-filter" data-rf="cuts" type="button">Cortes</button>
+            <button class="chip chip-filter" data-rf="verified" type="button">Verificados</button>
+            <button class="chip chip-filter" data-rf="resolved" type="button">Resueltos</button>
           </div>
           <div id="reports-list" class="reports-list"></div>
         </div>
@@ -424,6 +553,7 @@
 
       <div id="map"></div>
 
+      <div class="mobile-point-bar" id="mobile-point-bar" style="display:none;"></div>
       <div class="map-legend" id="map-legend"></div>
       <div class="live-badge" id="live-badge">Iniciando telemetría...</div>
     </main>
@@ -433,10 +563,63 @@
   <nav class="mobile-bottom-nav" id="mobile-bottom-nav" aria-label="Navegación móvil">
     <button class="mbn-btn active" data-mob="map"><span>🗺️</span><small>Mapa</small></button>
     <button class="mbn-btn" data-mob="tab-consulta"><span>📍</span><small>Cota</small></button>
+    <button class="mbn-btn" data-mob="tab-asistente"><span>💬</span><small>Asist.</small></button>
     <button class="mbn-btn" data-mob="tab-rio"><span>📈</span><small>Río</small></button>
-    <button class="mbn-btn" data-mob="tab-clima"><span>⛈️</span><small>Clima</small></button>
     <button class="mbn-btn mbn-urgent" data-mob="tab-ayuda"><span>🆘</span><small>Ayuda</small></button>
   </nav>
+
+  <!-- iOS SAFARI INSTALL MODAL -->
+  <div class="modal-backdrop" id="ios-install-modal" style="display:none;">
+    <div class="modal-box">
+      <div class="row-between">
+        <h3 style="margin:0;">📲 Instalar en iPhone / iPad</h3>
+        <button class="btn-mini" id="btn-close-ios-modal">✕</button>
+      </div>
+      <ol class="modal-steps">
+        <li>Tocá el botón <b>Compartir</b> (cuadro con flecha hacia arriba) en Safari.</li>
+        <li>Elegí <b>«Agregar a pantalla de inicio»</b>.</li>
+        <li>Confirmá tocando <b>Agregar</b> para abrirla como app y usarla incluso sin conexión.</li>
+      </ol>
+      <button class="btn-primary" style="width:100%;" id="btn-ios-ok">Entendido</button>
+    </div>
+  </div>
+
+  <!-- ADMIN SHELTER EDIT MODAL -->
+  <div class="modal-backdrop" id="shelter-modal" style="display:none;">
+    <div class="modal-box">
+      <div class="row-between">
+        <h3 style="margin:0;">🏕️ Actualizar Refugio</h3>
+        <button class="btn-mini" id="btn-close-shelter-modal">✕</button>
+      </div>
+      <div class="report-form" style="margin-top:8px;">
+        <input type="hidden" id="sh-id" />
+        <input type="text" id="sh-nombre" placeholder="Nombre del refugio" maxlength="120" />
+        <input type="text" id="sh-direccion" placeholder="Dirección" maxlength="180" />
+        <div class="row-between">
+          <select id="sh-region" style="flex:1;">
+            <option value="formosa">Formosa Capital</option>
+            <option value="clorinda">Clorinda</option>
+            <option value="herradura">Herradura</option>
+          </select>
+          <select id="sh-status" style="flex:1;">
+            <option value="open">🟢 Abierto</option>
+            <option value="near_full">🟡 Casi lleno</option>
+            <option value="full">🔴 Completo</option>
+            <option value="closed">⚫ Cerrado</option>
+          </select>
+        </div>
+        <label class="hint" style="margin:0;">Ocupación: <strong id="sh-occ-val">0%</strong></label>
+        <input type="range" id="sh-occ" min="0" max="100" step="5" value="0" />
+        <label class="switch-inline"><input type="checkbox" id="sh-amb" checked /><span>Acceso para ambulancia</span></label>
+        <textarea id="sh-notes" rows="2" placeholder="Observaciones (camas, agua, electricidad)..." maxlength="240"></textarea>
+        <div class="row-between">
+          <button class="btn-primary" id="btn-save-shelter" style="flex:1;">💾 Guardar Estado</button>
+          <button class="btn-secondary" id="btn-delete-shelter" style="display:none;color:#b91c1c;border-color:#fca5a5;" type="button">🗑️ Eliminar</button>
+        </div>
+        <div class="hint" id="sh-status-msg"></div>
+      </div>
+    </div>
+  </div>
 
   <noscript>
     <section style="padding:16px;background:#fff;color:#0f172a;font-family:sans-serif;">
@@ -449,6 +632,7 @@
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
-  <script src="/static/app.js?v=3.3.0"></script>
+  <script type="module" src="/static/firebase-client.js?v=3.4.3"></script>
+  <script src="/static/app.js?v=3.4.3"></script>
 </body>
 </html>

@@ -477,6 +477,23 @@ class MultiRegionElevationEngine:
         img.save(buf, format="PNG", compress_level=3)
         return buf.getvalue()
 
+    @lru_cache(maxsize=48)
+    def render_uncertainty_png(self, reg_id: str, level_q: float) -> bytes:
+        """Renders diagonal amber stripe geodesic uncertainty band (|esc - level| <= MAD IGN)."""
+        reg = self.get_region(reg_id)
+        mad = float(self.calibration_audit.get(reg_id, {}).get("mad_m", 0.23))
+        band = np.abs(reg.esc - level_q) <= mad
+        rgba = np.zeros((reg.h, reg.w, 4), dtype=np.uint8)
+        if np.any(band):
+            yy, xx = np.indices((reg.h, reg.w))
+            stripe = ((xx + yy) & 7) < 3
+            rgba[band & stripe] = [245, 158, 11, 185]
+            rgba[band & (~stripe)] = [245, 158, 11, 70]
+        img = Image.fromarray(rgba, mode="RGBA")
+        buf = io.BytesIO()
+        img.save(buf, format="PNG", compress_level=4)
+        return buf.getvalue()
+
     def flood_stats(self, reg_id: str, level_m: float, mode: str = "connected") -> Dict[str, Any]:
         reg = self.get_region(reg_id)
         total_km2 = float(reg.esc.size * reg.px_km2)
