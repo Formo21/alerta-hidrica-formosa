@@ -724,8 +724,11 @@ async def favicon():
 
 @app.get("/firebase-applet-config.json", include_in_schema=False)
 async def firebase_config():
+    p_root = os.path.join(BASE_DIR, "firebase-applet-config.json")
+    p_static = os.path.join(STATIC_DIR, "firebase-applet-config.json")
+    target = p_root if os.path.exists(p_root) else p_static
     return FileResponse(
-        os.path.join(BASE_DIR, "firebase-applet-config.json"),
+        target,
         media_type="application/json",
         headers={"Cache-Control": "public, max-age=300"},
     )
